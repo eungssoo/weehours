@@ -360,7 +360,7 @@ export async function createSpace(params: {
     partner_a_mood: "cozy",
     partner_a_mood_note: "",
     partner_a_mood_updated_at: now,
-    partner_b_mood: "starry",
+    partner_b_mood: "sunny",
     partner_b_mood_note: "",
     partner_b_mood_updated_at: now,
     created_at: now,

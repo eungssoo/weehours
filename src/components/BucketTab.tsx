@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Compass, Coffee, MapPin, Plus, Trash2, Utensils } from "lucide-react";
+import { STARTER_BUCKET_ITEMS } from "@/data/presets";
 import { BUCKET_CATEGORY_LABELS, t } from "@/lib/i18n";
 import type { AppLang, BucketCategory, BucketItemEntry, PartnerProfile } from "@/types/weehours";
 
@@ -44,6 +45,22 @@ export function BucketTab({
   const [note, setNote] = useState("");
   const [category, setCategory] = useState<BucketCategory>("places");
   const [adding, setAdding] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "/" &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA"
+      ) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const completedCount = items.filter((i) => i.done).length;
   const totalCount = items.length;
@@ -63,6 +80,11 @@ export function BucketTab({
     } finally {
       setAdding(false);
     }
+  };
+
+  const handleAddStarter = async () => {
+    const pick = STARTER_BUCKET_ITEMS[Math.floor(Math.random() * STARTER_BUCKET_ITEMS.length)];
+    await onAddBucket(pick.title, pick.category, pick.note);
   };
 
   return (
@@ -105,6 +127,7 @@ export function BucketTab({
       <form onSubmit={handleSubmit} className="surface-card space-y-2.5 rounded-3xl p-4">
         <div className="flex gap-2">
           <input
+            ref={inputRef}
             type="text"
             maxLength={120}
             value={title}
@@ -129,7 +152,7 @@ export function BucketTab({
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`flex min-h-[34px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition ${
+                className={`flex min-h-[38px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition ${
                   category === cat
                     ? "border-amber-400/70 bg-amber-400/20 text-amber-100"
                     : "border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08]"
@@ -146,7 +169,7 @@ export function BucketTab({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={text.bucketNotePlaceholder}
-            className="min-h-[36px] min-w-[160px] flex-1 rounded-xl border border-white/8 bg-black/20 px-3 text-xs text-white placeholder:text-white/35 focus:border-white/25 focus:outline-none"
+            className="min-h-[40px] min-w-[160px] flex-1 rounded-xl border border-white/8 bg-black/20 px-3 text-xs text-white placeholder:text-white/35 focus:border-white/25 focus:outline-none"
           />
         </div>
       </form>
@@ -160,7 +183,7 @@ export function BucketTab({
               key={cat}
               type="button"
               onClick={() => setFilter(cat)}
-              className={`min-h-[36px] shrink-0 rounded-full border px-3.5 text-xs font-medium transition ${
+              className={`min-h-[40px] shrink-0 rounded-full border px-3.5 text-xs font-medium transition ${
                 active
                   ? "border-white/25 bg-white text-zinc-950"
                   : "border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]"
@@ -174,11 +197,24 @@ export function BucketTab({
 
       {/* Bucket List */}
       {visibleItems.length === 0 ? (
-        <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-12 text-center">
-          <Compass className="h-8 w-8 text-amber-300/60" />
+        <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
+          <svg width="64" height="56" viewBox="0 0 64 56" fill="none" aria-hidden="true">
+            <rect x="10" y="8" width="44" height="40" rx="10" fill="#181F30" stroke="#F4A261" strokeOpacity="0.4" />
+            <path d="M22 24h20M22 33h13" stroke="#94A3B8" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="44" cy="36" r="8" fill="#F4A261" fillOpacity="0.22" stroke="#F4A261" strokeWidth="2" />
+            <path d="M44 33v6M41 36h6" stroke="#FDE68A" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
           <p className="mt-3 max-w-xs text-xs leading-relaxed text-[var(--text-secondary)]">
             {text.bucketEmpty}
           </p>
+          <button
+            type="button"
+            onClick={handleAddStarter}
+            className="mt-4 flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-amber-400/35 bg-amber-400/15 px-4 text-xs font-semibold text-amber-100 hover:bg-amber-400/25 active:scale-95"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{text.bucketEmptyCta}</span>
+          </button>
         </div>
       ) : (
         <ul className="space-y-2.5">
@@ -187,7 +223,7 @@ export function BucketTab({
             return (
               <li
                 key={item.id}
-                className={`surface-card flex items-start gap-3 rounded-2xl p-3.5 transition ${
+                className={`surface-card flex items-start gap-2 rounded-2xl p-2.5 pl-2 transition ${
                   item.done ? "opacity-65" : ""
                 }`}
               >
@@ -195,16 +231,20 @@ export function BucketTab({
                   type="button"
                   onClick={() => onToggleBucket(item.id, !item.done)}
                   aria-label={item.done ? "Uncheck" : "Complete"}
-                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition active:scale-90 ${
-                    item.done
-                      ? "border-emerald-400 bg-emerald-400 text-zinc-950"
-                      : "border-white/25 bg-black/25 hover:border-amber-400/70"
-                  }`}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-90"
                 >
-                  {item.done && <Check className="h-4 w-4 stroke-[3]" />}
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-lg border transition ${
+                      item.done
+                        ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                        : "border-white/25 bg-black/25 hover:border-amber-400/70"
+                    }`}
+                  >
+                    {item.done && <Check className="h-4 w-4 stroke-[3]" />}
+                  </span>
                 </button>
 
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 py-1.5">
                   <p
                     className={`text-sm font-medium leading-snug ${
                       item.done ? "text-white/50 line-through" : "text-white"
@@ -220,7 +260,11 @@ export function BucketTab({
                       <CategoryIcon cat={item.category} className="h-2.5 w-2.5" />
                       {BUCKET_CATEGORY_LABELS[item.category][lang]}
                     </span>
-                    <span>by {author}</span>
+                    <span>
+                      {lang === "ko"
+                        ? `${author} ${text.bucketAddedBy}`
+                        : `${text.bucketAddedBy} ${author}`}
+                    </span>
                   </div>
                 </div>
 
@@ -228,7 +272,7 @@ export function BucketTab({
                   type="button"
                   onClick={() => onDeleteBucket(item)}
                   aria-label={text.delete}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>

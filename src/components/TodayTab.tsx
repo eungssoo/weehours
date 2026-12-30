@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { MISSION_IDEAS } from "@/data/presets";
+import { pushBackHandler } from "@/lib/backStack";
 import { t } from "@/lib/i18n";
 import { compressImageToDataUrl } from "@/lib/mediaUtils";
 import { formatWeatherSummary, getCityTimeInfo } from "@/lib/skyUtils";
@@ -80,6 +81,22 @@ export function TodayTab({
   const [uploading, setUploading] = useState(false);
   const [lightboxMission, setLightboxMission] = useState<MissionEntry | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!lightboxMission) return;
+    const remove = pushBackHandler("polaroid-lightbox", () => {
+      setLightboxMission(null);
+      return true;
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxMission(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      remove();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [lightboxMission]);
 
   // Question state
   const [answerDraft, setAnswerDraft] = useState("");
@@ -195,7 +212,7 @@ export function TodayTab({
             <button
               type="button"
               onClick={() => setShowBothLangs((v) => !v)}
-              className="min-h-[34px] rounded-full border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-white/75 hover:bg-white/10"
+              className="min-h-[40px] rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-medium text-white/75 hover:bg-white/10"
             >
               KO/EN
             </button>
@@ -204,7 +221,7 @@ export function TodayTab({
                 type="button"
                 onClick={handleRefreshQuestion}
                 disabled={refreshingQ}
-                className="flex min-h-[34px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 text-[11px] font-medium text-white/80 hover:bg-white/10 disabled:opacity-50"
+                className="flex min-h-[40px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-medium text-white/80 hover:bg-white/10 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${refreshingQ ? "animate-spin" : ""}`} />
                 <span>{refreshingQ ? text.questionGenerating : text.questionNewAi}</span>
@@ -365,7 +382,9 @@ export function TodayTab({
                     >
                       <p className="text-sm font-semibold text-white">“{m.promptText}”</p>
                       <p className="mt-1 text-[11px] text-amber-200/75">
-                        from {partner.name}
+                        {lang === "ko"
+                          ? `${partner.name}${text.missionFromPrefix}`
+                          : `${text.missionFromPrefix} ${partner.name}`}
                       </p>
 
                       {!isCompleting ? (

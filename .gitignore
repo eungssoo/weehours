@@ -3,6 +3,7 @@ node_modules
 out
 .cloudflare-assets
 .cloudflare-worker-dist
+.wrangler
 .env
 .env.local
 .env.*.local

@@ -1,6 +1,9 @@
 # WeeHours — Handoff & Deployment Guide
 
 WeeHours는 10시간 시차가 나는 두 사람의 하늘·기분·아침 미션·10초 보이스·만나서 할 버킷리스트를 하루 한 번씩 이어주는 커플 전용 한/영 PWA입니다.
+- **프로덕션 주소**: `https://weehours-app.pages.dev`
+- **GitHub 저장소**: `https://github.com/eungssoo/weehours`
+- **Cloudflare D1**: `weehours-db` (`1339a885-e2ef-4180-867d-022dc347cf63`, 바인딩 `WEEHOURS_DB`)
 
 ## 1. 기술 스택
 - **Frontend**: Next.js 16 (App Router SPA), React 19, TypeScript, Tailwind CSS v4, Lucide React

@@ -212,13 +212,15 @@ export function SettingsModal({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-white">{text.settingsTitle}</h2>
-            <p className="tabular-nums text-xs text-white/50">Code: {spaceCode}</p>
+            <p className="tabular-nums text-xs text-white/50">
+              {text.inviteCodeLabel}: {spaceCode}
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={text.close}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/8 text-white/80 hover:bg-white/15"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-white/8 text-white/80 hover:bg-white/15"
           >
             <X className="h-4 w-4" />
           </button>

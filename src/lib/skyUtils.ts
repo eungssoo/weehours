@@ -14,6 +14,15 @@ export interface CityTimeInfo {
   offsetMinutes: number;
 }
 
+export interface OverlapStatus {
+  inOverlap: boolean;
+  myAwake: boolean;
+  partnerAwake: boolean;
+  minutesUntilChange: number;
+  changeMyLocalTime: string; // HH:MM in viewer's timezone
+  diffHours: number;
+}
+
 function getTzParts(date: Date, timeZone: string) {
   try {
     const fmt = new Intl.DateTimeFormat("en-GB", {
@@ -137,29 +146,56 @@ export function classifyWeatherCode(
 }
 
 export function formatWeatherSummary(weather: WeatherSnapshot | null, lang: AppLang): string {
-  if (!weather) return lang === "ko" ? "날씨 불러오는 중" : "Loading sky";
+  if (!weather) return lang === "ko" ? "날씨 확인 중" : "Checking sky";
   const key = classifyWeatherCode(weather.weatherCode);
   return `${Math.round(weather.temperature)}°C · ${WEATHER_LABELS[key][lang]}`;
 }
 
-export function computeOverlapStatus(now: Date, tzA: string, tzB: string) {
-  const infoA = getCityTimeInfo(now, tzA, "en");
-  const infoB = getCityTimeInfo(now, tzB, "en");
-  const diffHours = Math.round(((infoA.offsetMinutes - infoB.offsetMinutes) / 60) * 2) / 2;
-
-  if (infoA.isAwakeLikely && infoB.isAwakeLikely) {
-    return { inOverlap: true, minutesUntilOverlap: 0, diffHours };
+export function formatDurationShort(totalMinutes: number, lang: AppLang): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (lang === "ko") {
+    if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+    if (h > 0) return `${h}시간`;
+    return `${m}분`;
   }
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
 
-  for (let step = 15; step <= 24 * 60; step += 15) {
+export function computeOverlapStatus(now: Date, myTz: string, partnerTz: string): OverlapStatus {
+  const infoA = getCityTimeInfo(now, myTz, "en");
+  const infoB = getCityTimeInfo(now, partnerTz, "en");
+  const diffHours = Math.round(((infoA.offsetMinutes - infoB.offsetMinutes) / 60) * 2) / 2;
+  const inOverlap = infoA.isAwakeLikely && infoB.isAwakeLikely;
+
+  // Step every 5 minutes to find exact start/end time of the awake window in viewer's local clock
+  for (let step = 5; step <= 24 * 60; step += 5) {
     const probe = new Date(now.getTime() + step * 60_000);
-    const a = getCityTimeInfo(probe, tzA, "en");
-    const b = getCityTimeInfo(probe, tzB, "en");
-    if (a.isAwakeLikely && b.isAwakeLikely) {
-      return { inOverlap: false, minutesUntilOverlap: step, diffHours };
+    const a = getCityTimeInfo(probe, myTz, "en");
+    const b = getCityTimeInfo(probe, partnerTz, "en");
+    const probeOverlap = a.isAwakeLikely && b.isAwakeLikely;
+    if (probeOverlap !== inOverlap) {
+      return {
+        inOverlap,
+        myAwake: infoA.isAwakeLikely,
+        partnerAwake: infoB.isAwakeLikely,
+        minutesUntilChange: step,
+        changeMyLocalTime: a.timeText,
+        diffHours,
+      };
     }
   }
-  return { inOverlap: false, minutesUntilOverlap: 0, diffHours };
+
+  return {
+    inOverlap,
+    myAwake: infoA.isAwakeLikely,
+    partnerAwake: infoB.isAwakeLikely,
+    minutesUntilChange: 0,
+    changeMyLocalTime: "",
+    diffHours,
+  };
 }
 
 export function computeDistanceKm(cityA: CityConfig, cityB: CityConfig): number {

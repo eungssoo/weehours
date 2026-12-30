@@ -1,4 +1,4 @@
-const CACHE_NAME = "weehours-v1";
+const CACHE_NAME = "weehours-v2";
 const STATIC_ASSETS = ["/", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

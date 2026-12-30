@@ -443,6 +443,29 @@ export default function WeeHoursPage() {
     }
   };
 
+  const handleAddBucket = async (title: string, category: BucketCategory, note: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const tempId = `bkt_opt_${Date.now()}`;
+    const optimistic: BucketItemEntry = {
+      id: tempId,
+      title,
+      category,
+      note,
+      addedBy: role,
+      done: false,
+      doneAt: null,
+      createdAt: Date.now(),
+    };
+    commitSnapshot({ ...snapshot, bucketItems: [optimistic, ...snapshot.bucketItems] });
+    try {
+      await postAction("add_bucket", { title, category, note });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
   const handleToggleBucket = async (id: string, done: boolean) => {
     if (!snapshot) return;
     const prev = snapshot;
@@ -456,6 +479,7 @@ export default function WeeHoursPage() {
       await postAction("toggle_bucket", { id, done });
     } catch {
       commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
     }
   };
 
@@ -479,6 +503,95 @@ export default function WeeHoursPage() {
       await postAction("delete_bucket", { id: item.id });
     } catch {
       commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleAssignMission = async (promptText: string, dateKey: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const targetRole: PartnerRole = role === "a" ? "b" : "a";
+    const optimistic = {
+      id: `msn_opt_${Date.now()}`,
+      dateKey,
+      targetRole,
+      authorRole: role,
+      promptText,
+      photoDataUrl: null,
+      caption: "",
+      stampATime: "",
+      stampAWeather: "",
+      stampBTime: "",
+      stampBWeather: "",
+      completedAt: null,
+      createdAt: Date.now(),
+    };
+    commitSnapshot({ ...snapshot, missions: [optimistic, ...snapshot.missions] });
+    showToast(t(lang).savedToast);
+    try {
+      await postAction("assign_mission", { promptText, dateKey });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleDeleteMission = async (missionId: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const removed = snapshot.missions.find((m) => m.id === missionId);
+    commitSnapshot({
+      ...snapshot,
+      missions: snapshot.missions.filter((m) => m.id !== missionId),
+    });
+    if (removed) {
+      showToast(t(lang).missionDeletedUndo, async () => {
+        commitSnapshot(prev);
+        await postAction("assign_mission", {
+          promptText: removed.promptText,
+          dateKey: removed.dateKey,
+        }).catch(() => {});
+      });
+    }
+    try {
+      await postAction("delete_mission", { missionId });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleAnswerQuestion = async (questionId: string, answerText: string) => {
+    if (!snapshot || !snapshot.todayQuestion) return;
+    const prev = snapshot;
+    commitSnapshot({
+      ...snapshot,
+      todayQuestion: {
+        ...snapshot.todayQuestion,
+        myAnswer: answerText,
+        myAnsweredAt: Date.now(),
+      },
+    });
+    try {
+      await postAction("answer_question", { questionId, answerText });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleDeleteVoiceDrop = async (id: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    commitSnapshot({
+      ...snapshot,
+      voiceDrops: snapshot.voiceDrops.filter((v) => v.id !== id),
+    });
+    try {
+      await postAction("delete_voice_drop", { id });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
     }
   };
 
@@ -610,9 +723,7 @@ export default function WeeHoursPage() {
               await postAction("add_voice_drop", payload);
               showToast(text.savedToast);
             }}
-            onDeleteVoiceDrop={async (id) => {
-              await postAction("delete_voice_drop", { id });
-            }}
+            onDeleteVoiceDrop={handleDeleteVoiceDrop}
           />
         )}
 
@@ -627,20 +738,13 @@ export default function WeeHoursPage() {
             pastQuestions={snapshot.pastQuestions}
             now={now}
             lang={lang}
-            onAssignMission={async (promptText, dateKey) => {
-              await postAction("assign_mission", { promptText, dateKey });
-              showToast(text.savedToast);
-            }}
+            onAssignMission={handleAssignMission}
             onCompleteMission={async (missionId, payload) => {
               await postAction("complete_mission", { missionId, ...payload });
               showToast(text.savedToast);
             }}
-            onDeleteMission={async (missionId) => {
-              await postAction("delete_mission", { missionId });
-            }}
-            onAnswerQuestion={async (questionId, answerText) => {
-              await postAction("answer_question", { questionId, answerText });
-            }}
+            onDeleteMission={handleDeleteMission}
+            onAnswerQuestion={handleAnswerQuestion}
             onRefreshQuestion={async () => {
               await postAction("refresh_question");
             }}
@@ -653,9 +757,7 @@ export default function WeeHoursPage() {
             me={me}
             partner={partner}
             lang={lang}
-            onAddBucket={async (title, category: BucketCategory, note) => {
-              await postAction("add_bucket", { title, category, note });
-            }}
+            onAddBucket={handleAddBucket}
             onToggleBucket={handleToggleBucket}
             onDeleteBucket={handleDeleteBucket}
           />

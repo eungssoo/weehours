@@ -269,9 +269,9 @@ export function SkyTab({
           <button
             type="button"
             onClick={() => setMoodDrawerOpen((v) => !v)}
-            className="min-h-[36px] rounded-full border border-white/12 bg-white/5 px-3 text-xs font-medium text-white/85 transition hover:bg-white/10"
+            className="min-h-[44px] rounded-full border border-white/12 bg-white/5 px-3.5 text-xs font-medium text-white/85 transition hover:bg-white/10"
           >
-            {moodDrawerOpen ? text.close : lang === "ko" ? "스티커 바꾸기" : "Change"}
+            {moodDrawerOpen ? text.close : text.moodChangeBtn}
           </button>
         </div>
 
@@ -284,7 +284,7 @@ export function SkyTab({
                 key={m}
                 type="button"
                 onClick={() => handleQuickMoodPick(m)}
-                className={`flex shrink-0 flex-col items-center gap-1 rounded-2xl border px-2.5 py-2 transition active:scale-95 ${
+                className={`flex min-h-[64px] min-w-[66px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border px-2.5 py-2 transition active:scale-95 ${
                   active
                     ? "border-amber-400/60 bg-amber-400/15 text-amber-100"
                     : "border-white/8 bg-white/[0.03] text-white/70 hover:bg-white/[0.07]"
@@ -328,7 +328,7 @@ export function SkyTab({
                 <p className="text-xs text-[var(--text-secondary)]">{text.signalSub}</p>
               </div>
               <span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
-                1 / day
+                {text.signalDailyCap}
               </span>
             </div>
 

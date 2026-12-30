@@ -4,6 +4,7 @@ import {
   classifyWeatherCode,
   computeDistanceKm,
   computeOverlapStatus,
+  formatDurationShort,
   formatWeatherSummary,
   getCityTimeInfo,
   getSkyGradient,
@@ -34,7 +35,6 @@ function SkyAtmosphereSvg({ phase, weatherCode }: { phase: SkyPhase; weatherCode
           <circle cx="242" cy="24" r="1" fill="#FFFFFF" className="animate-twinkle" style={{ animationDelay: "2.1s" }} />
           <circle cx="316" cy="52" r="1.3" fill="#FEF3C7" className="animate-twinkle" style={{ animationDelay: "0.3s" }} />
           <circle cx="88" cy="64" r="1" fill="#C7D2FE" className="animate-twinkle" style={{ animationDelay: "1.9s" }} />
-          {/* Crescent Moon */}
           <g transform="translate(278, 18)">
             <circle cx="22" cy="22" r="24" fill="#FEF3C7" fillOpacity="0.08" />
             <path
@@ -93,6 +93,7 @@ function SkyHalf({
   isSelf: boolean;
   onTapMood?: () => void;
 }) {
+  const text = t(lang);
   const timeInfo = getCityTimeInfo(now, profile.city.tz, lang);
   const bg = getSkyGradient(timeInfo.phase, weather?.weatherCode);
   const shortCity = profile.city.name.split(",")[0];
@@ -100,7 +101,7 @@ function SkyHalf({
 
   return (
     <div
-      className="relative flex min-h-[168px] flex-1 flex-col justify-between overflow-hidden p-4 sm:min-h-[205px] sm:p-5"
+      className="relative flex min-h-[172px] flex-1 flex-col justify-between overflow-hidden p-4 sm:min-h-[208px] sm:p-5"
       style={{ background: bg }}
     >
       <SkyAtmosphereSvg phase={timeInfo.phase} weatherCode={weather?.weatherCode} />
@@ -121,23 +122,29 @@ function SkyHalf({
           )}
         </div>
 
+        {/* Clearly labeled Mood Sticker badge so it never looks like time/weather */}
         <button
           type="button"
           onClick={isSelf ? onTapMood : undefined}
           disabled={!isSelf}
-          aria-label={MOOD_LABELS[profile.mood][lang]}
-          className={`group flex flex-col items-end gap-1 rounded-2xl bg-black/25 px-2.5 py-2 backdrop-blur-md transition ${
-            isSelf ? "cursor-pointer hover:bg-black/40 active:scale-95" : "cursor-default"
+          aria-label={`${text.moodBadge}: ${MOOD_LABELS[profile.mood][lang]}`}
+          className={`group flex min-h-[44px] flex-col items-end gap-0.5 rounded-2xl bg-black/30 px-2.5 py-1.5 backdrop-blur-md transition ${
+            isSelf ? "cursor-pointer hover:bg-black/45 active:scale-95" : "cursor-default"
           }`}
         >
-          <div className="flex items-center gap-1.5">
-            <MoodSticker mood={profile.mood} size={36} className="shrink-0 drop-shadow" />
-            <span className="text-xs font-medium text-white/95">
-              {MOOD_LABELS[profile.mood][lang]}
-            </span>
+          <div className="flex items-center gap-2">
+            <MoodSticker mood={profile.mood} size={34} className="shrink-0 drop-shadow" />
+            <div className="text-left leading-tight">
+              <span className="block text-[10px] font-medium text-white/60">
+                {text.moodBadge}
+              </span>
+              <span className="block text-xs font-semibold text-white/95">
+                {MOOD_LABELS[profile.mood][lang]}
+              </span>
+            </div>
           </div>
           {profile.moodNote && (
-            <span className="max-w-[145px] truncate text-[11px] text-white/80">
+            <span className="max-w-[150px] truncate text-[11px] text-white/80">
               “{profile.moodNote}”
             </span>
           )}
@@ -186,24 +193,37 @@ export function DualSkyCard({
   const overlap = computeOverlapStatus(now, me.city.tz, partner.city.tz);
   const absDiff = Math.abs(overlap.diffHours);
   const distanceKm = computeDistanceKm(me.city, partner.city);
+  const partnerCityShort = partner.city.name.split(",")[0];
+  const durationLabel = formatDurationShort(overlap.minutesUntilChange, lang);
 
-  const waitHours = Math.floor(overlap.minutesUntilOverlap / 60);
-  const waitMins = overlap.minutesUntilOverlap % 60;
-  const waitLabel =
-    waitHours > 0
-      ? lang === "ko"
-        ? `${waitHours}시간 ${waitMins}분`
-        : `${waitHours}h ${waitMins}m`
-      : lang === "ko"
-        ? `${waitMins}분`
-        : `${waitMins}m`;
+  let statusSentence = "";
+  if (overlap.inOverlap) {
+    statusSentence =
+      lang === "ko"
+        ? overlap.changeMyLocalTime
+          ? `지금 둘 다 깨어있어요 · ${overlap.changeMyLocalTime}까지 통화하기 좋아요`
+          : "지금 둘 다 깨어있어요"
+        : overlap.changeMyLocalTime
+          ? `Both awake now · good call window until ${overlap.changeMyLocalTime}`
+          : "Both awake right now";
+  } else if (!overlap.myAwake && overlap.partnerAwake) {
+    statusSentence =
+      lang === "ko"
+        ? `내 시간은 밤 · ${overlap.changeMyLocalTime}부터 둘 다 깨어있어요 (${durationLabel} 뒤)`
+        : `Late night for you · both awake from ${overlap.changeMyLocalTime} (in ${durationLabel})`;
+  } else if (overlap.myAwake && !overlap.partnerAwake) {
+    statusSentence =
+      lang === "ko"
+        ? `${partnerCityShort}은 지금 밤 · ${overlap.changeMyLocalTime}부터 둘 다 깨어있어요 (${durationLabel} 뒤)`
+        : `Late night in ${partnerCityShort} · both awake from ${overlap.changeMyLocalTime} (in ${durationLabel})`;
+  } else {
+    statusSentence =
+      lang === "ko"
+        ? `둘 다 자는 시간 · ${overlap.changeMyLocalTime}부터 깨어있어요`
+        : `Quiet night for both · awake from ${overlap.changeMyLocalTime}`;
+  }
 
-  const diffBadge =
-    absDiff === 0
-      ? text.sameTime
-      : lang === "ko"
-        ? `${absDiff}${text.hoursDiffSuffix}`
-        : `${absDiff}${text.hoursDiffSuffix}`;
+  const diffBadge = absDiff === 0 ? text.sameTime : `${absDiff}${text.hoursDiffSuffix}`;
 
   return (
     <section className="relative overflow-hidden rounded-3xl border border-white/12 shadow-2xl shadow-black/40">
@@ -226,24 +246,22 @@ export function DualSkyCard({
       </div>
 
       {/* Horizon Bridge Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a]/95 px-4 py-2.5 text-xs backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a]/95 px-4 py-3 text-xs backdrop-blur-md">
         <div className="flex items-center gap-2">
           <span
-            className={`h-2 w-2 rounded-full ${
+            className={`h-2 w-2 shrink-0 rounded-full ${
               overlap.inOverlap
                 ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
                 : "bg-sky-400/70"
             }`}
           />
-          <span className="font-medium text-white/90">
-            {overlap.inOverlap
-              ? text.overlapNow
-              : `${text.overlapWaitPrefix} ${waitLabel}`}
+          <span className="tabular-nums font-medium leading-snug text-white/90">
+            {statusSentence}
           </span>
         </div>
 
         <div className="tabular-nums flex items-center gap-2 text-[11px] text-white/60">
-          <span className="rounded-full bg-white/8 px-2 py-0.5 font-medium text-amber-200/90">
+          <span className="rounded-full bg-white/8 px-2.5 py-0.5 font-medium text-amber-200/90">
             {diffBadge}
           </span>
           <span>{distanceKm.toLocaleString()} km</span>
