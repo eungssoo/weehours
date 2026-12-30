@@ -68,26 +68,148 @@ select {
 @keyframes twinkle {
   0%,
   100% {
-    opacity: 0.35;
-    transform: scale(0.95);
+    opacity: 0.25;
+    transform: scale(0.85);
   }
   50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes celestialFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes sunBreathe {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes sunSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cloudDrift {
+  0% {
+    transform: translate3d(-18%, 0, 0);
+  }
+  50% {
+    transform: translate3d(14%, -3px, 0);
+  }
+  100% {
+    transform: translate3d(-18%, 0, 0);
+  }
+}
+
+@keyframes cloudDriftSlow {
+  0% {
+    transform: translate3d(14%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-16%, 4px, 0);
+  }
+  100% {
+    transform: translate3d(14%, 0, 0);
+  }
+}
+
+@keyframes auroraWave {
+  0%,
+  100% {
+    transform: translate3d(-6%, 0, 0) scaleY(0.94);
+    opacity: 0.32;
+  }
+  50% {
+    transform: translate3d(6%, -6px, 0) scaleY(1.08);
+    opacity: 0.62;
+  }
+}
+
+@keyframes shootingStar {
+  0%,
+  72% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  76% {
     opacity: 0.95;
-    transform: scale(1.1);
+  }
+  86% {
+    transform: translate3d(-120px, 56px, 0);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(-120px, 56px, 0);
+    opacity: 0;
   }
 }
 
 @keyframes rainFall {
   0% {
-    transform: translate3d(0, -14px, 0);
+    transform: translate3d(0, -24px, 0);
     opacity: 0;
   }
-  20% {
+  18% {
+    opacity: 0.72;
+  }
+  85% {
     opacity: 0.55;
   }
   100% {
-    transform: translate3d(-12px, 68px, 0);
+    transform: translate3d(-24px, 165px, 0);
     opacity: 0;
+  }
+}
+
+@keyframes snowFall {
+  0% {
+    transform: translate3d(0, -18px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(12px, 85px, 0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(-10px, 195px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes stormFlash {
+  0%,
+  88%,
+  92%,
+  100% {
+    opacity: 0;
+  }
+  89.5% {
+    opacity: 0.32;
+  }
+  91% {
+    opacity: 0.14;
   }
 }
 
@@ -161,13 +283,64 @@ select {
 }
 
 .animate-twinkle {
-  animation: twinkle 3.4s ease-in-out infinite;
+  animation: twinkle 3.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-celestial-float {
+  animation: celestialFloat 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-sun-breathe {
+  animation: sunBreathe 4.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-sun-spin {
+  animation: sunSpin 46s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.animate-cloud-drift {
+  animation: cloudDrift 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-cloud-drift-slow {
+  animation: cloudDriftSlow 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-aurora {
+  animation: auroraWave 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-shooting-star {
+  animation: shootingStar 8.5s ease-out infinite;
   will-change: transform, opacity;
 }
 
 .animate-rain {
-  animation: rainFall 1.3s linear infinite;
+  animation: rainFall 1.15s linear infinite;
   will-change: transform, opacity;
+}
+
+.animate-snow {
+  animation: snowFall 4.8s linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-storm-flash {
+  animation: stormFlash 7.5s ease-in-out infinite;
+  will-change: opacity;
 }
 
 .animate-signal-pulse {
@@ -193,7 +366,16 @@ select {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-twinkle,
+  .animate-celestial-float,
+  .animate-sun-breathe,
+  .animate-sun-spin,
+  .animate-cloud-drift,
+  .animate-cloud-drift-slow,
+  .animate-aurora,
+  .animate-shooting-star,
   .animate-rain,
+  .animate-snow,
+  .animate-storm-flash,
   .animate-signal-pulse,
   .animate-wave,
   .tab-enter-right,
