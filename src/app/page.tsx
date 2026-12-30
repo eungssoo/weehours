@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { BucketTab } from "@/components/BucketTab";
+import { PermissionsModal } from "@/components/PermissionsModal";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SkyTab } from "@/components/SkyTab";
 import { SpaceGate } from "@/components/SpaceGate";
@@ -41,8 +42,11 @@ const LS_SPACE_KEY = "weehours_space_code_v1";
 const LS_ROLE_KEY = "weehours_role_v1";
 const LS_PIN_KEY = "weehours_pin_v1";
 const LS_LANG_KEY = "weehours_lang_v1";
+const LS_PERMS_DONE_KEY = "weehours_perms_done_v1";
 const LS_CACHE_PREFIX = "weehours_snapshot_v1_";
 const LS_WEATHER_PREFIX = "weehours_weather_v1_";
+
+const TAB_ORDER: Record<AppTab, number> = { sky: 0, today: 1, bucket: 2 };
 
 interface UndoToastState {
   message: string;
@@ -53,10 +57,13 @@ export default function WeeHoursPage() {
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<AppLang>("ko");
   const [tab, setTab] = useState<AppTab>("sky");
+  const [tabDir, setTabDir] = useState<"left" | "right">("right");
+  const [archiveSubTab, setArchiveSubTab] = useState<"photos" | "voices">("photos");
   const [spaceCode, setSpaceCode] = useState<string>("");
   const [pin, setPin] = useState<string>("");
   const [role, setRole] = useState<PartnerRole>("a");
   const [needsRolePick, setNeedsRolePick] = useState(false);
+  const [needsPermsModal, setNeedsPermsModal] = useState(false);
   const [joinRoleChoice, setJoinRoleChoice] = useState<PartnerRole>("b");
   const [joinWakeTime, setJoinWakeTime] = useState("07:30");
   const [joinSleepTime, setJoinSleepTime] = useState("23:30");
@@ -79,6 +86,7 @@ export default function WeeHoursPage() {
   const [toast, setToast] = useState<UndoToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const lastUpdatedAtRef = useRef<number>(0);
 
   const showToast = useCallback((message: string, onUndo?: () => void) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -133,9 +141,8 @@ export default function WeeHoursPage() {
     };
   }, []);
 
-  // Pause background sky animations while modal covers screen
   useEffect(() => {
-    if (settingsOpen || needsRolePick) {
+    if (settingsOpen || needsRolePick || needsPermsModal) {
       document.documentElement.dataset.modalOpen = "true";
     } else {
       delete document.documentElement.dataset.modalOpen;
@@ -143,7 +150,7 @@ export default function WeeHoursPage() {
     return () => {
       delete document.documentElement.dataset.modalOpen;
     };
-  }, [settingsOpen, needsRolePick]);
+  }, [settingsOpen, needsRolePick, needsPermsModal]);
 
   // Hydrate settings + URL params + SWR cached snapshot
   useEffect(() => {
@@ -181,7 +188,9 @@ export default function WeeHoursPage() {
       const cached = localStorage.getItem(`${LS_CACHE_PREFIX}${paramSpace}`);
       if (cached) {
         try {
-          setSnapshot(JSON.parse(cached) as SpaceSnapshot);
+          const parsed = JSON.parse(cached) as SpaceSnapshot;
+          setSnapshot(parsed);
+          lastUpdatedAtRef.current = parsed.updatedAt || 0;
         } catch {
           // ignore
         }
@@ -193,7 +202,9 @@ export default function WeeHoursPage() {
       const cached = localStorage.getItem(`${LS_CACHE_PREFIX}${storedCode}`);
       if (cached) {
         try {
-          setSnapshot(JSON.parse(cached) as SpaceSnapshot);
+          const parsed = JSON.parse(cached) as SpaceSnapshot;
+          setSnapshot(parsed);
+          lastUpdatedAtRef.current = parsed.updatedAt || 0;
         } catch {
           // ignore
         }
@@ -203,6 +214,14 @@ export default function WeeHoursPage() {
     setOffline(!navigator.onLine);
     setMounted(true);
   }, []);
+
+  // Trigger upfront permissions prompt once per device after space entry
+  useEffect(() => {
+    if (!mounted || !snapshot || needsRolePick) return;
+    if (!localStorage.getItem(LS_PERMS_DONE_KEY)) {
+      setNeedsPermsModal(true);
+    }
+  }, [mounted, snapshot, needsRolePick]);
 
   // Sync URL query params with current space & tab
   useEffect(() => {
@@ -235,13 +254,33 @@ export default function WeeHoursPage() {
     };
   }, [settingsOpen]);
 
+  const switchTab = useCallback(
+    (next: AppTab, nextArchive: "photos" | "voices" = "photos") => {
+      if (next === "today") {
+        setArchiveSubTab(nextArchive);
+      }
+      if (next === tab) return;
+      setTabDir(TAB_ORDER[next] > TAB_ORDER[tab] ? "right" : "left");
+      triggerHaptic(8);
+      runViewTransition(() => setTab(next));
+    },
+    [tab]
+  );
+
   useEffect(() => {
     if (tab === "sky") return;
     return pushBackHandler("tab-return", () => {
-      runViewTransition(() => setTab("sky"));
+      switchTab("sky");
       return true;
     });
-  }, [tab]);
+  }, [tab, switchTab]);
+
+  const commitSnapshot = useCallback((next: SpaceSnapshot) => {
+    lastUpdatedAtRef.current = next.updatedAt || Date.now();
+    setSnapshot(next);
+    localStorage.setItem(`${LS_CACHE_PREFIX}${next.code}`, JSON.stringify(next));
+    channelRef.current?.postMessage({ code: next.code, snapshot: next });
+  }, []);
 
   // Fetch space snapshot (SWR: never blank existing UI!)
   const fetchSpace = useCallback(
@@ -256,19 +295,28 @@ export default function WeeHoursPage() {
           { cache: "no-store" }
         );
         if (res.status === 403) {
-          setGateError(lang === "ko" ? "비밀번호(PIN)가 필요하거나 일치하지 않아요." : "PIN required or incorrect.");
+          setGateError(
+            lang === "ko"
+              ? "비밀번호(PIN)가 필요하거나 일치하지 않아요."
+              : "PIN required or incorrect."
+          );
           setSnapshot(null);
           setSpaceCode("");
           return;
         }
         if (res.status === 404) {
-          setGateError(lang === "ko" ? "해당 초대 코드의 공간을 찾지 못했어요." : "Space code not found.");
+          setGateError(
+            lang === "ko"
+              ? "해당 초대 코드의 공간을 찾지 못했어요."
+              : "Space code not found."
+          );
           setSnapshot(null);
           setSpaceCode("");
           return;
         }
         if (!res.ok) throw new Error("LOAD_FAILED");
         const data = (await res.json()) as { snapshot: SpaceSnapshot };
+        lastUpdatedAtRef.current = data.snapshot.updatedAt || 0;
         setSnapshot(data.snapshot);
         localStorage.setItem(LS_SPACE_KEY, codeToLoad);
         localStorage.setItem(LS_PIN_KEY, pinToUse);
@@ -282,32 +330,59 @@ export default function WeeHoursPage() {
     [lang]
   );
 
-  // Trigger fetch on mount/space change + gentle 25s background sync + online recovery + BroadcastChannel
+  // Fast 3-second real-time partner sync via lightweight ?ping=1 + instant focus/visibility sync
   useEffect(() => {
     if (!mounted || !spaceCode) return;
     fetchSpace(spaceCode, role, pin, Boolean(snapshot));
 
-    const poll = setInterval(() => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
-        fetchSpace(spaceCode, role, pin, true);
+    let inFlight = false;
+    const pingForChanges = async () => {
+      if (inFlight || document.hidden || !navigator.onLine) return;
+      inFlight = true;
+      try {
+        const res = await fetch(
+          `/api/space?code=${encodeURIComponent(spaceCode)}&pin=${encodeURIComponent(pin)}&ping=1`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { updatedAt?: number };
+        if (data.updatedAt && data.updatedAt > lastUpdatedAtRef.current) {
+          await fetchSpace(spaceCode, role, pin, true);
+        }
+      } catch {
+        // ignore transient poll error
+      } finally {
+        inFlight = false;
       }
-    }, 25_000);
+    };
+
+    const poll = setInterval(pingForChanges, 3000);
 
     const onOnline = () => {
       setOffline(false);
       fetchSpace(spaceCode, role, pin, true);
     };
     const onOffline = () => setOffline(true);
+    const onFocus = () => {
+      if (!document.hidden && navigator.onLine) pingForChanges();
+    };
+    const onVisibility = () => {
+      if (!document.hidden && navigator.onLine) pingForChanges();
+    };
 
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
 
     if (typeof BroadcastChannel !== "undefined") {
       const bc = new BroadcastChannel("weehours_sync");
       channelRef.current = bc;
       bc.onmessage = (ev) => {
         if (ev.data?.code === spaceCode && ev.data?.snapshot) {
-          setSnapshot(ev.data.snapshot as SpaceSnapshot);
+          const incoming = ev.data.snapshot as SpaceSnapshot;
+          lastUpdatedAtRef.current = incoming.updatedAt || 0;
+          setSnapshot(incoming);
         }
       };
     }
@@ -316,6 +391,8 @@ export default function WeeHoursPage() {
       clearInterval(poll);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       channelRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -363,12 +440,6 @@ export default function WeeHoursPage() {
     snapshot?.partnerB.city.lon,
   ]);
 
-  const commitSnapshot = useCallback((next: SpaceSnapshot) => {
-    setSnapshot(next);
-    localStorage.setItem(`${LS_CACHE_PREFIX}${next.code}`, JSON.stringify(next));
-    channelRef.current?.postMessage({ code: next.code, snapshot: next });
-  }, []);
-
   const postAction = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
       const res = await fetch("/api/space", {
@@ -383,7 +454,8 @@ export default function WeeHoursPage() {
         }),
       });
       if (!res.ok) {
-        throw new Error(`ACTION_FAILED_${res.status}`);
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || `ACTION_FAILED_${res.status}`);
       }
       const data = (await res.json()) as { snapshot?: SpaceSnapshot; pushSent?: number };
       if (data.snapshot) commitSnapshot(data.snapshot);
@@ -397,14 +469,10 @@ export default function WeeHoursPage() {
     localStorage.setItem(LS_LANG_KEY, next);
   };
 
-  const handleChangeRole = (next: PartnerRole) => {
-    setRole(next);
-    localStorage.setItem(LS_ROLE_KEY, next);
-    setNeedsRolePick(false);
-  };
-
   const handleConfirmJoinProfile = async () => {
-    handleChangeRole(joinRoleChoice);
+    setRole(joinRoleChoice);
+    localStorage.setItem(LS_ROLE_KEY, joinRoleChoice);
+    setNeedsRolePick(false);
     try {
       const schedulePayload =
         joinRoleChoice === "a"
@@ -429,6 +497,16 @@ export default function WeeHoursPage() {
     } catch {
       // ignore non-fatal
     }
+  };
+
+  const handleEnablePush = async (): Promise<boolean> => {
+    if (!spaceCode) return false;
+    const res = await subscribeSpacePush({ spaceCode, role, pin, lang });
+    if (res.ok) {
+      setPushSubscribed(true);
+      return true;
+    }
+    return false;
   };
 
   const handleTogglePush = async () => {
@@ -484,7 +562,9 @@ export default function WeeHoursPage() {
       commitSnapshot(data.snapshot);
       showToast(lang === "ko" ? `공간 ${data.code} 생성 완료` : `Space ${data.code} created`);
     } catch {
-      setGateError(lang === "ko" ? "공간을 만들지 못했어요. 다시 시도해 주세요." : "Could not create space.");
+      setGateError(
+        lang === "ko" ? "공간을 만들지 못했어요. 다시 시도해 주세요." : "Could not create space."
+      );
     } finally {
       setLoadingSpace(false);
     }
@@ -571,6 +651,26 @@ export default function WeeHoursPage() {
     } catch {
       commitSnapshot(prev);
       showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleRefreshQuestion = async () => {
+    try {
+      await postAction("refresh_question");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("REFRESH_LIMIT")) {
+        showToast(t(lang).questionRefreshLimitUsed);
+      } else if (msg.includes("LOCKED")) {
+        showToast(
+          lang === "ko"
+            ? "상대방이 이미 답변을 완료해 질문을 바꿀 수 없어요"
+            : "Cannot swap — your partner already answered"
+        );
+      } else {
+        showToast(t(lang).actionErrorToast);
+      }
+      fetchSpace(spaceCode, role, pin, true);
     }
   };
 
@@ -711,6 +811,7 @@ export default function WeeHoursPage() {
         myAnswer: answerText,
         myAnsweredAt: Date.now(),
         myMood: mood ?? snapshot.todayQuestion.myMood,
+        canRefresh: false,
       },
     });
     try {
@@ -794,11 +895,8 @@ export default function WeeHoursPage() {
   );
   const todayBadgeCount = pendingMissionForMeCount + (questionNeedsMyAnswer ? 1 : 0);
 
-  const switchTab = (next: AppTab) => {
-    if (next === tab) return;
-    triggerHaptic(8);
-    runViewTransition(() => setTab(next));
-  };
+  const tabAnimClass = tabDir === "right" ? "tab-enter-right" : "tab-enter-left";
+  const activeTabIndex = TAB_ORDER[tab];
 
   return (
     <div className="app-shell mx-auto flex max-w-3xl flex-col px-4 pt-3 sm:px-6">
@@ -850,79 +948,94 @@ export default function WeeHoursPage() {
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="flex-1">
-        {tab === "sky" && (
-          <SkyTab
-            me={me}
-            partner={partner}
-            weatherMe={weatherMe}
-            weatherPartner={weatherPartner}
-            signals={snapshot.signals}
-            voiceDrops={snapshot.voiceDrops}
-            now={now}
-            lang={lang}
-            pushSubscribed={pushSubscribed}
-            pushBusy={pushBusy}
-            onTogglePush={handleTogglePush}
-            onOpenSchedule={() => setSettingsOpen(true)}
-            onSendSignal={handleSendSignal}
-            onAddVoiceDrop={async (payload) => {
-              await postAction("add_voice_drop", payload);
-              showToast(text.savedToast);
-            }}
-            onDeleteVoiceDrop={handleDeleteVoiceDrop}
-          />
-        )}
+      {/* Main Content with Directional Spring Transitions */}
+      <main className="flex-1 overflow-x-clip">
+        <div key={tab} className={tabAnimClass}>
+          {tab === "sky" && (
+            <SkyTab
+              me={me}
+              partner={partner}
+              weatherMe={weatherMe}
+              weatherPartner={weatherPartner}
+              signals={snapshot.signals}
+              voiceDropCount={snapshot.voiceDrops.length}
+              now={now}
+              lang={lang}
+              pushSubscribed={pushSubscribed}
+              pushBusy={pushBusy}
+              onTogglePush={handleTogglePush}
+              onOpenSchedule={() => setSettingsOpen(true)}
+              onOpenVoiceArchive={() => switchTab("today", "voices")}
+              onSendSignal={handleSendSignal}
+              onAddVoiceDrop={async (payload) => {
+                await postAction("add_voice_drop", payload);
+                showToast(
+                  lang === "ko"
+                    ? "보이스를 아카이브에 저장했어요"
+                    : "Voice drop saved to Archive"
+                );
+              }}
+            />
+          )}
 
-        {tab === "today" && (
-          <TodayTab
-            me={me}
-            partner={partner}
-            weatherMe={weatherMe}
-            weatherPartner={weatherPartner}
-            missions={snapshot.missions}
-            todayQuestion={snapshot.todayQuestion}
-            pastQuestions={snapshot.pastQuestions}
-            now={now}
-            lang={lang}
-            onAssignMission={handleAssignMission}
-            onCompleteMission={async (missionId, payload) => {
-              await postAction("complete_mission", { missionId, ...payload });
-              showToast(text.savedToast);
-            }}
-            onDeleteMission={handleDeleteMission}
-            onSetQuestionMood={handleSetQuestionMood}
-            onAnswerQuestion={handleAnswerQuestion}
-            onRefreshQuestion={async () => {
-              await postAction("refresh_question");
-            }}
-          />
-        )}
+          {tab === "today" && (
+            <TodayTab
+              me={me}
+              partner={partner}
+              weatherMe={weatherMe}
+              weatherPartner={weatherPartner}
+              missions={snapshot.missions}
+              voiceDrops={snapshot.voiceDrops}
+              todayQuestion={snapshot.todayQuestion}
+              pastQuestions={snapshot.pastQuestions}
+              initialArchiveSubTab={archiveSubTab}
+              now={now}
+              lang={lang}
+              onAssignMission={handleAssignMission}
+              onCompleteMission={async (missionId, payload) => {
+                await postAction("complete_mission", { missionId, ...payload });
+                showToast(text.savedToast);
+              }}
+              onDeleteMission={handleDeleteMission}
+              onDeleteVoiceDrop={handleDeleteVoiceDrop}
+              onSetQuestionMood={handleSetQuestionMood}
+              onAnswerQuestion={handleAnswerQuestion}
+              onRefreshQuestion={handleRefreshQuestion}
+            />
+          )}
 
-        {tab === "bucket" && (
-          <BucketTab
-            items={snapshot.bucketItems}
-            me={me}
-            partner={partner}
-            lang={lang}
-            onAddBucket={handleAddBucket}
-            onToggleBucket={handleToggleBucket}
-            onDeleteBucket={handleDeleteBucket}
-          />
-        )}
+          {tab === "bucket" && (
+            <BucketTab
+              items={snapshot.bucketItems}
+              me={me}
+              partner={partner}
+              lang={lang}
+              onAddBucket={handleAddBucket}
+              onToggleBucket={handleToggleBucket}
+              onDeleteBucket={handleDeleteBucket}
+            />
+          )}
+        </div>
       </main>
 
-      {/* Bottom 3-Tab Navigation */}
+      {/* Bottom 3-Tab Navigation with Sliding Active Pill Indicator */}
       <nav
         aria-label="Primary"
         className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0c1018]/92 backdrop-blur-xl"
       >
-        <div className="mx-auto grid max-w-md grid-cols-3 px-3 py-2">
+        <div className="relative mx-auto grid max-w-md grid-cols-3 px-3 py-2">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-2 left-3 w-[calc((100%-24px)/3)] rounded-2xl bg-amber-400/12 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+            }}
+          />
+
           <button
             type="button"
             onClick={() => switchTab("sky")}
-            className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
+            className={`relative z-10 flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "sky" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
           >
@@ -932,8 +1045,8 @@ export default function WeeHoursPage() {
 
           <button
             type="button"
-            onClick={() => switchTab("today")}
-            className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
+            onClick={() => switchTab("today", "photos")}
+            className={`relative z-10 flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "today" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
           >
@@ -951,7 +1064,7 @@ export default function WeeHoursPage() {
           <button
             type="button"
             onClick={() => switchTab("bucket")}
-            className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
+            className={`relative z-10 flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "bucket" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
           >
@@ -964,7 +1077,7 @@ export default function WeeHoursPage() {
       {/* Role + Average Wake/Sleep Schedule Picker when joining via Invite Link */}
       {needsRolePick && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#111520] p-5 shadow-2xl">
+          <div className="card-rise w-full max-w-sm rounded-3xl border border-white/12 bg-[#111520] p-5 shadow-2xl">
             <h2 className="text-center text-base font-semibold text-white">{text.pickWhoYouAre}</h2>
             <p className="mt-1 text-center text-xs text-[var(--text-secondary)]">
               {text.pickWhoHint}
@@ -1047,7 +1160,19 @@ export default function WeeHoursPage() {
         </div>
       )}
 
-      {/* Settings Modal */}
+      {/* Initial Upfront Permissions Setup (once per device) */}
+      <PermissionsModal
+        open={needsPermsModal}
+        lang={lang}
+        pushSubscribed={pushSubscribed}
+        onEnablePush={handleEnablePush}
+        onDone={() => {
+          localStorage.setItem(LS_PERMS_DONE_KEY, "1");
+          setNeedsPermsModal(false);
+        }}
+      />
+
+      {/* Settings Modal (no profile switcher) */}
       <SettingsModal
         open={settingsOpen}
         spaceCode={snapshot.code}
@@ -1059,7 +1184,6 @@ export default function WeeHoursPage() {
         pushBusy={pushBusy}
         onTogglePush={handleTogglePush}
         onClose={() => setSettingsOpen(false)}
-        onChangeRole={handleChangeRole}
         onChangeLang={handleChangeLang}
         onSaveProfiles={async (payload) => {
           await postAction("update_profile", payload);

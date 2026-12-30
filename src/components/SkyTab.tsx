@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Bell,
   BellRing,
   Check,
@@ -11,7 +12,6 @@ import {
   Send,
   Sparkles,
   Square,
-  Trash2,
   Volume2,
 } from "lucide-react";
 import { playSoftChime, triggerHaptic } from "@/lib/chime";
@@ -23,7 +23,6 @@ import type {
   PartnerProfile,
   SignalEntry,
   SignalTag,
-  VoiceDropEntry,
   WeatherSnapshot,
 } from "@/types/weehours";
 import { DualSkyCard } from "./DualSkyCard";
@@ -36,29 +35,30 @@ export function SkyTab({
   weatherMe,
   weatherPartner,
   signals,
-  voiceDrops,
+  voiceDropCount,
   now,
   lang,
   pushSubscribed,
   pushBusy,
   onTogglePush,
   onOpenSchedule,
+  onOpenVoiceArchive,
   onSendSignal,
   onAddVoiceDrop,
-  onDeleteVoiceDrop,
 }: {
   me: PartnerProfile;
   partner: PartnerProfile;
   weatherMe: WeatherSnapshot | null;
   weatherPartner: WeatherSnapshot | null;
   signals: SignalEntry[];
-  voiceDrops: VoiceDropEntry[];
+  voiceDropCount: number;
   now: Date;
   lang: AppLang;
   pushSubscribed: boolean;
   pushBusy: boolean;
   onTogglePush: () => Promise<void>;
   onOpenSchedule: () => void;
+  onOpenVoiceArchive: () => void;
   onSendSignal: (localDate: string, tag: SignalTag) => Promise<void>;
   onAddVoiceDrop: (payload: {
     audioDataUrl: string;
@@ -67,7 +67,6 @@ export function SkyTab({
     senderLocalTime: string;
     partnerLocalTime: string;
   }) => Promise<void>;
-  onDeleteVoiceDrop: (id: string) => Promise<void>;
 }) {
   const text = t(lang);
   const myTimeInfo = getCityTimeInfo(now, me.city.tz, lang);
@@ -95,14 +94,12 @@ export function SkyTab({
   const [voiceCaption, setVoiceCaption] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sendingVoice, setSendingVoice] = useState(false);
+  const [playingDraft, setPlayingDraft] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTsRef = useRef<number>(0);
-
-  // Playback state
-  const [playingId, setPlayingId] = useState<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -209,21 +206,20 @@ export function SkyTab({
     }
   };
 
-  const togglePlayVoice = (id: string, src: string) => {
-    if (playingId === id && audioElRef.current) {
+  const togglePlayDraft = () => {
+    if (!recordedUrl) return;
+    if (playingDraft && audioElRef.current) {
       audioElRef.current.pause();
-      setPlayingId(null);
+      setPlayingDraft(false);
       return;
     }
-    if (audioElRef.current) {
-      audioElRef.current.pause();
-    }
-    const audio = new Audio(src);
+    if (audioElRef.current) audioElRef.current.pause();
+    const audio = new Audio(recordedUrl);
     audioElRef.current = audio;
-    setPlayingId(id);
-    audio.onended = () => setPlayingId(null);
-    audio.onerror = () => setPlayingId(null);
-    audio.play().catch(() => setPlayingId(null));
+    setPlayingDraft(true);
+    audio.onended = () => setPlayingDraft(false);
+    audio.onerror = () => setPlayingDraft(false);
+    audio.play().catch(() => setPlayingDraft(false));
   };
 
   const handleSendSignalClick = async () => {
@@ -240,20 +236,24 @@ export function SkyTab({
 
   return (
     <div className="space-y-4">
-      <DualSkyCard
-        me={me}
-        partner={partner}
-        weatherMe={weatherMe}
-        weatherPartner={weatherPartner}
-        now={now}
-        lang={lang}
-        onOpenSchedule={onOpenSchedule}
-      />
+      <div className="card-rise">
+        <DualSkyCard
+          me={me}
+          partner={partner}
+          weatherMe={weatherMe}
+          weatherPartner={weatherPartner}
+          now={now}
+          lang={lang}
+          onOpenSchedule={onOpenSchedule}
+        />
+      </div>
 
-      {/* Once-a-Day One-Tap Signal + 10s Voice Drop */}
+      {/* Once-a-Day One-Tap Signal + 10s Voice Drop Recorder (Archive lives in TodayTab) */}
       <div className="grid gap-4 md:grid-cols-2">
-        {/* Once-a-Day Signal with Real Web Push Toggle */}
-        <section className="surface-card flex flex-col justify-between rounded-3xl p-4">
+        <section
+          className="surface-card card-rise flex flex-col justify-between rounded-3xl p-4"
+          style={{ animationDelay: "45ms" }}
+        >
           <div>
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -348,21 +348,44 @@ export function SkyTab({
           </div>
         </section>
 
-        {/* 10s Voice Drop */}
-        <section className="surface-card flex flex-col justify-between rounded-3xl p-4">
+        {/* Clean 10s Voice Drop Recorder (saved drops live in Archive, keeping Home clean!) */}
+        <section
+          className="surface-card card-rise flex flex-col justify-between rounded-3xl p-4"
+          style={{ animationDelay: "90ms" }}
+        >
           <div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-white">{text.voiceTitle}</h3>
-                <p className="text-xs text-[var(--text-secondary)]">{text.voiceSub}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{text.voiceSub}</p>
               </div>
-              <Volume2 className="h-4 w-4 text-sky-300/80" />
+              <Volume2 className="h-4 w-4 shrink-0 text-sky-300/80" />
             </div>
 
             {voiceError && (
               <p className="mt-2.5 rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-200">
                 {voiceError}
               </p>
+            )}
+
+            {/* Bespoke Waveform Visual */}
+            {!recording && !recordedUrl && (
+              <div className="mt-3 flex items-center justify-center rounded-2xl border border-white/6 bg-black/20 py-4">
+                <svg width="164" height="36" viewBox="0 0 164 36" fill="none" aria-hidden="true">
+                  {[8, 16, 26, 14, 30, 22, 12, 34, 24, 18, 28, 14, 20, 10].map((h, i) => (
+                    <rect
+                      key={i}
+                      x={10 + i * 11}
+                      y={(36 - h) / 2}
+                      width="4.5"
+                      height={h}
+                      rx="2.25"
+                      fill={i === 7 ? "#F4A261" : "#7CB7E8"}
+                      fillOpacity={i === 7 ? 0.9 : 0.35 + (i % 3) * 0.16}
+                    />
+                  ))}
+                </svg>
+              </div>
             )}
 
             <div className="mt-3">
@@ -400,10 +423,10 @@ export function SkyTab({
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => togglePlayVoice("__draft__", recordedUrl)}
+                      onClick={togglePlayDraft}
                       className="flex h-11 w-11 items-center justify-center rounded-full bg-sky-400 text-zinc-950"
                     >
-                      {playingId === "__draft__" ? (
+                      {playingDraft ? (
                         <Pause className="h-4 w-4 fill-current" />
                       ) : (
                         <Play className="ml-0.5 h-4 w-4 fill-current" />
@@ -457,77 +480,16 @@ export function SkyTab({
             </div>
           </div>
 
-          <div className="mt-4 space-y-2">
-            {voiceDrops.length === 0 ? (
-              <div className="flex items-center gap-3 rounded-2xl bg-white/[0.03] px-3.5 py-3">
-                <svg width="36" height="24" viewBox="0 0 36 24" fill="none" className="shrink-0" aria-hidden="true">
-                  <rect x="2" y="9" width="3" height="6" rx="1.5" fill="#7CB7E8" fillOpacity="0.45" />
-                  <rect x="8" y="5" width="3" height="14" rx="1.5" fill="#7CB7E8" fillOpacity="0.7" />
-                  <rect x="14" y="2" width="3" height="20" rx="1.5" fill="#F4A261" fillOpacity="0.85" />
-                  <rect x="20" y="6" width="3" height="12" rx="1.5" fill="#7CB7E8" fillOpacity="0.7" />
-                  <rect x="26" y="8" width="3" height="8" rx="1.5" fill="#7CB7E8" fillOpacity="0.5" />
-                  <rect x="32" y="10" width="2" height="4" rx="1" fill="#7CB7E8" fillOpacity="0.35" />
-                </svg>
-                <p className="text-xs leading-relaxed text-[var(--text-muted)]">{text.voiceEmpty}</p>
-              </div>
-            ) : (
-              voiceDrops.slice(0, 4).map((drop) => {
-                const isMine = drop.senderRole === me.role;
-                const senderName = isMine ? me.name : partner.name;
-                const isPlaying = playingId === drop.id;
-                return (
-                  <div
-                    key={drop.id}
-                    className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 ${
-                      isMine
-                        ? "border-white/8 bg-white/[0.03]"
-                        : "border-sky-300/20 bg-sky-400/[0.08]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => togglePlayVoice(drop.id, drop.audioDataUrl)}
-                      aria-label={isPlaying ? "Pause" : "Play"}
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
-                        isMine ? "bg-white/15 text-white" : "bg-sky-400 text-zinc-950"
-                      }`}
-                    >
-                      {isPlaying ? (
-                        <Pause className="h-3.5 w-3.5 fill-current" />
-                      ) : (
-                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                      )}
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-white">{senderName}</span>
-                        <span className="tabular-nums text-[11px] text-white/50">
-                          {(drop.durationMs / 1000).toFixed(1)}s
-                        </span>
-                      </div>
-                      <p className="truncate text-xs text-white/75">
-                        {drop.caption || drop.senderLocalTime}
-                      </p>
-                      <p className="tabular-nums truncate text-[10px] text-white/45">
-                        {drop.senderLocalTime}
-                        {drop.partnerLocalTime ? ` · ${drop.partnerLocalTime}` : ""}
-                      </p>
-                    </div>
-                    {isMine && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteVoiceDrop(drop.id)}
-                        aria-label={text.delete}
-                        className="flex h-10 w-10 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={onOpenVoiceArchive}
+            className="mt-4 flex min-h-[42px] w-full items-center justify-between rounded-2xl border border-white/8 bg-white/[0.03] px-3.5 text-xs font-medium text-white/75 transition hover:bg-white/[0.08] hover:text-white"
+          >
+            <span className="tabular-nums">
+              {text.archiveOpenVoiceBtn} ({voiceDropCount})
+            </span>
+            <ArrowUpRight className="h-4 w-4 text-sky-300" />
+          </button>
         </section>
       </div>
     </div>

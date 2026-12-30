@@ -94,6 +94,8 @@ interface RawQuestionRow {
   source: "ai" | "curated";
   mood_a?: string | null;
   mood_b?: string | null;
+  refreshed_a?: number | null;
+  refreshed_b?: number | null;
   answer_a: string | null;
   answered_a_at: number | null;
   answer_b: string | null;
@@ -282,6 +284,8 @@ function mapQuestionForViewer(row: RawQuestionRow, viewerRole: PartnerRole): Dai
   const partnerMoodRaw = asValidMood(viewerRole === "a" ? row.mood_b : row.mood_a);
   const unlocked = Boolean(row.answer_a && row.answer_b);
   const editableToday = row.date_key === todayUtcDateKey();
+  const myRefreshUsed = Boolean(viewerRole === "a" ? row.refreshed_a : row.refreshed_b);
+  const canRefresh = editableToday && !row.answer_a && !row.answer_b && !myRefreshUsed;
 
   return {
     id: row.id,
@@ -293,6 +297,8 @@ function mapQuestionForViewer(row: RawQuestionRow, viewerRole: PartnerRole): Dai
     myMood,
     partnerMood: unlocked ? partnerMoodRaw : null,
     editableToday,
+    myRefreshUsed,
+    canRefresh,
     myAnswer: myAnswer ?? null,
     myAnsweredAt: myAnsweredAt ?? null,
     partnerAnswered: Boolean(partnerRaw),
@@ -456,7 +462,11 @@ export async function verifySpaceAccess(
   return { ok: true, space };
 }
 
-async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Promise<void> {
+async function ensureTodayQuestion(
+  space: RawSpaceRow,
+  forceRefresh = false,
+  refreshRole?: PartnerRole
+): Promise<void> {
   const dateKey = todayUtcDateKey();
   const d1 = getD1();
 
@@ -467,7 +477,17 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
       .first<RawQuestionRow>();
 
     if (existing && !forceRefresh) return;
-    if (existing && forceRefresh && (existing.answer_a || existing.answer_b)) return;
+    if (existing && forceRefresh) {
+      if (existing.answer_a || existing.answer_b) {
+        throw new Error("QUESTION_LOCKED_ANSWERED");
+      }
+      if (refreshRole === "a" && existing.refreshed_a) {
+        throw new Error("REFRESH_LIMIT_REACHED");
+      }
+      if (refreshRole === "b" && existing.refreshed_b) {
+        throw new Error("REFRESH_LIMIT_REACHED");
+      }
+    }
 
     const historyRes = await d1
       .prepare("SELECT question_en, question_ko FROM daily_questions WHERE space_code = ? ORDER BY created_at DESC LIMIT 80")
@@ -485,20 +505,22 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
 
     const now = Date.now();
     if (existing && forceRefresh) {
+      const refCol = refreshRole === "b" ? "refreshed_b" : "refreshed_a";
       await d1
         .prepare(
           `UPDATE daily_questions
-           SET category = ?, question_ko = ?, question_en = ?, source = ?, created_at = ?
+           SET category = ?, question_ko = ?, question_en = ?, source = ?, ${refCol} = 1, created_at = ?
            WHERE id = ?`
         )
         .bind(generated.category, generated.questionKo, generated.questionEn, generated.source, now, existing.id)
         .run();
+      await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, space.code).run();
     } else {
       await d1
         .prepare(
           `INSERT OR IGNORE INTO daily_questions
-           (id, space_code, date_key, category, question_ko, question_en, source, mood_a, mood_b, answer_a, answered_a_at, answer_b, answered_b_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?)`
+           (id, space_code, date_key, category, question_ko, question_en, source, mood_a, mood_b, refreshed_a, refreshed_b, answer_a, answered_a_at, answer_b, answered_b_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, ?)`
         )
         .bind(
           makeId("q"),
@@ -521,7 +543,17 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
   );
   const existing = existingIdx >= 0 ? local.questions[existingIdx] : null;
   if (existing && !forceRefresh) return;
-  if (existing && forceRefresh && (existing.answer_a || existing.answer_b)) return;
+  if (existing && forceRefresh) {
+    if (existing.answer_a || existing.answer_b) {
+      throw new Error("QUESTION_LOCKED_ANSWERED");
+    }
+    if (refreshRole === "a" && existing.refreshed_a) {
+      throw new Error("REFRESH_LIMIT_REACHED");
+    }
+    if (refreshRole === "b" && existing.refreshed_b) {
+      throw new Error("REFRESH_LIMIT_REACHED");
+    }
+  }
 
   const prev = local.questions
     .filter((q) => q.space_code === space.code)
@@ -543,8 +575,11 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
       question_ko: generated.questionKo,
       question_en: generated.questionEn,
       source: generated.source,
+      refreshed_a: refreshRole === "a" ? 1 : existing.refreshed_a || 0,
+      refreshed_b: refreshRole === "b" ? 1 : existing.refreshed_b || 0,
       created_at: now,
     };
+    if (local.spaces[space.code]) local.spaces[space.code].updated_at = now;
   } else {
     local.questions.push({
       id: makeId("q"),
@@ -556,6 +591,8 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
       source: generated.source,
       mood_a: null,
       mood_b: null,
+      refreshed_a: 0,
+      refreshed_b: 0,
       answer_a: null,
       answered_a_at: null,
       answer_b: null,
@@ -591,7 +628,7 @@ export async function getSpaceSnapshot(
         .bind(space.code)
         .all<RawSignalRow>(),
       d1
-        .prepare("SELECT * FROM voice_drops WHERE space_code = ? ORDER BY created_at DESC LIMIT 12")
+        .prepare("SELECT * FROM voice_drops WHERE space_code = ? ORDER BY created_at DESC LIMIT 60")
         .bind(space.code)
         .all<RawVoiceRow>(),
       d1
@@ -621,7 +658,7 @@ export async function getSpaceSnapshot(
     voiceDrops = local.voiceDrops
       .filter((v) => v.space_code === space.code)
       .sort((a, b) => b.created_at - a.created_at)
-      .slice(0, 12);
+      .slice(0, 60);
     missions = local.missions
       .filter((m) => m.space_code === space.code)
       .sort((a, b) => b.created_at - a.created_at)
@@ -938,7 +975,7 @@ export async function addVoiceDrop(
     await d1
       .prepare(
         `DELETE FROM voice_drops WHERE space_code = ? AND id NOT IN (
-          SELECT id FROM voice_drops WHERE space_code = ? ORDER BY created_at DESC LIMIT 16
+          SELECT id FROM voice_drops WHERE space_code = ? ORDER BY created_at DESC LIMIT 60
         )`
       )
       .bind(code, code)
@@ -1202,10 +1239,10 @@ export async function answerDailyQuestion(
   await writeLocalDb(local);
 }
 
-export async function refreshTodayQuestion(code: string): Promise<void> {
+export async function refreshTodayQuestion(code: string, role: PartnerRole): Promise<void> {
   const space = await getRawSpace(code);
   if (!space) throw new Error("SPACE_NOT_FOUND");
-  await ensureTodayQuestion(space, true);
+  await ensureTodayQuestion(space, true, role);
 }
 
 export async function addBucketItem(

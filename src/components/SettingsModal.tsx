@@ -148,7 +148,6 @@ export function SettingsModal({
   pushBusy,
   onTogglePush,
   onClose,
-  onChangeRole,
   onChangeLang,
   onSaveProfiles,
   onCopyInvite,
@@ -164,7 +163,6 @@ export function SettingsModal({
   pushBusy: boolean;
   onTogglePush: () => Promise<void>;
   onClose: () => void;
-  onChangeRole: (next: PartnerRole) => void;
   onChangeLang: (next: AppLang) => void;
   onSaveProfiles: (payload: {
     nameA: string;
@@ -301,49 +299,27 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Device Role + Language */}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-2xl border border-white/8 bg-black/25 p-3">
-            <p className="text-[11px] font-medium text-white/55">{text.myRoleLabel}</p>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {(["a", "b"] as PartnerRole[]).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => onChangeRole(r)}
-                  className={`min-h-[40px] truncate rounded-xl px-2 text-xs font-semibold transition ${
-                    role === r
-                      ? "bg-amber-400 text-zinc-950"
-                      : "bg-white/[0.05] text-white/75 hover:bg-white/[0.1]"
-                  }`}
-                >
-                  {r === "a" ? partnerA.name : partnerB.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-white/8 bg-black/25 p-3">
-            <p className="flex items-center gap-1 text-[11px] font-medium text-white/55">
-              <Globe className="h-3 w-3" />
-              <span>{text.languageLabel}</span>
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {(["ko", "en"] as AppLang[]).map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  onClick={() => onChangeLang(l)}
-                  className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition ${
-                    lang === l
-                      ? "bg-sky-400 text-zinc-950"
-                      : "bg-white/[0.05] text-white/75 hover:bg-white/[0.1]"
-                  }`}
-                >
-                  {l === "ko" ? "한국어" : "English"}
-                </button>
-              ))}
-            </div>
+        {/* Language */}
+        <div className="mt-4 rounded-2xl border border-white/8 bg-black/25 p-3">
+          <p className="flex items-center gap-1 text-[11px] font-medium text-white/55">
+            <Globe className="h-3 w-3" />
+            <span>{text.languageLabel}</span>
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            {(["ko", "en"] as AppLang[]).map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => onChangeLang(l)}
+                className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition ${
+                  lang === l
+                    ? "bg-sky-400 text-zinc-950"
+                    : "bg-white/[0.05] text-white/75 hover:bg-white/[0.1]"
+                }`}
+              >
+                {l === "ko" ? "한국어" : "English"}
+              </button>
+            ))}
           </div>
         </div>
 

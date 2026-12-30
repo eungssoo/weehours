@@ -9,10 +9,13 @@ import {
   Dices,
   ImagePlus,
   Lock,
+  Pause,
+  Play,
   RefreshCw,
   Send,
   Sparkles,
   Trash2,
+  Volume2,
   X,
 } from "lucide-react";
 import { MISSION_IDEAS } from "@/data/presets";
@@ -27,6 +30,7 @@ import type {
   MissionEntry,
   MoodId,
   PartnerProfile,
+  VoiceDropEntry,
   WeatherSnapshot,
 } from "@/types/weehours";
 import { ALL_MOODS, MoodSticker } from "./MoodStickers";
@@ -37,13 +41,16 @@ export function TodayTab({
   weatherMe,
   weatherPartner,
   missions,
+  voiceDrops,
   todayQuestion,
   pastQuestions,
+  initialArchiveSubTab = "photos",
   now,
   lang,
   onAssignMission,
   onCompleteMission,
   onDeleteMission,
+  onDeleteVoiceDrop,
   onSetQuestionMood,
   onAnswerQuestion,
   onRefreshQuestion,
@@ -53,8 +60,10 @@ export function TodayTab({
   weatherMe: WeatherSnapshot | null;
   weatherPartner: WeatherSnapshot | null;
   missions: MissionEntry[];
+  voiceDrops: VoiceDropEntry[];
   todayQuestion: DailyQuestionEntry | null;
   pastQuestions: DailyQuestionEntry[];
+  initialArchiveSubTab?: "photos" | "voices";
   now: Date;
   lang: AppLang;
   onAssignMission: (
@@ -74,6 +83,7 @@ export function TodayTab({
     }
   ) => Promise<void>;
   onDeleteMission: (missionId: string) => Promise<void>;
+  onDeleteVoiceDrop: (id: string) => Promise<void>;
   onSetQuestionMood: (questionId: string, mood: MoodId) => Promise<void>;
   onAnswerQuestion: (questionId: string, answerText: string, mood?: MoodId | null) => Promise<void>;
   onRefreshQuestion: () => Promise<void>;
@@ -95,6 +105,27 @@ export function TodayTab({
   const dragStartRef = useRef<{ y: number; ts: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const archiveSectionRef = useRef<HTMLElement | null>(null);
+
+  // Archive sub-tab (Polaroids | Voice Drops)
+  const [archiveTab, setArchiveTab] = useState<"photos" | "voices">(initialArchiveSubTab);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (initialArchiveSubTab === "voices") {
+      setArchiveTab("voices");
+      setTimeout(() => {
+        archiveSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 160);
+    }
+  }, [initialArchiveSubTab]);
+
+  useEffect(() => {
+    return () => {
+      if (audioElRef.current) audioElRef.current.pause();
+    };
+  }, []);
 
   // Question state
   const [answerDraft, setAnswerDraft] = useState("");
@@ -129,6 +160,21 @@ export function TodayTab({
   const pendingForMe = missions.filter((m) => m.targetRole === me.role && !m.completedAt);
   const pendingForPartner = missions.filter((m) => m.targetRole === partner.role && !m.completedAt);
   const completedMissions = missions.filter((m) => Boolean(m.completedAt && m.photoDataUrl));
+
+  const togglePlayVoice = (id: string, src: string) => {
+    if (playingVoiceId === id && audioElRef.current) {
+      audioElRef.current.pause();
+      setPlayingVoiceId(null);
+      return;
+    }
+    if (audioElRef.current) audioElRef.current.pause();
+    const audio = new Audio(src);
+    audioElRef.current = audio;
+    setPlayingVoiceId(id);
+    audio.onended = () => setPlayingVoiceId(null);
+    audio.onerror = () => setPlayingVoiceId(null);
+    audio.play().catch(() => setPlayingVoiceId(null));
+  };
 
   const handleRollIdea = () => {
     const pick = MISSION_IDEAS[Math.floor(Math.random() * MISSION_IDEAS.length)];
@@ -229,34 +275,47 @@ export function TodayTab({
   };
 
   const handleRefreshQuestion = async () => {
-    if (refreshingQ) return;
+    if (refreshingQ || !todayQuestion?.canRefresh) return;
     setRefreshingQ(true);
     try {
       await onRefreshQuestion();
+      triggerHaptic(12);
     } finally {
       setRefreshingQ(false);
     }
   };
 
-  const canRefreshQuestion =
-    todayQuestion && !todayQuestion.myAnswer && !todayQuestion.partnerAnswered;
+  const canRefreshQuestion = Boolean(todayQuestion?.canRefresh);
 
   return (
     <div className="space-y-5">
-      {/* 1. AI Daily Question + Same-Day Mood Sticker */}
-      <section className="surface-card overflow-hidden rounded-3xl p-4 sm:p-5">
+      {/* 1. AI Daily Question + Bespoke Envelope Seal Graphic + Same-Day Mood Sticker */}
+      <section className="surface-card card-rise overflow-hidden rounded-3xl p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amber-300" />
-              <h2 className="text-sm font-semibold text-white">{text.questionTitle}</h2>
-              {todayQuestion && (
-                <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/70">
-                  {todayQuestion.category}
-                </span>
-              )}
+          <div className="flex items-center gap-3">
+            {/* Bespoke Daily Letter / Seal SVG Graphic */}
+            <svg width="44" height="44" viewBox="0 0 44 44" fill="none" className="shrink-0" aria-hidden="true">
+              <rect x="3" y="8" width="38" height="28" rx="8" fill="#1A2236" stroke="#F4A261" strokeOpacity="0.45" strokeWidth="1.5" />
+              <path d="M5 13l17 11 17-11" stroke="#F4A261" strokeOpacity="0.6" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              <circle
+                cx="22"
+                cy="23"
+                r="5"
+                fill={todayQuestion?.unlocked ? "#34D399" : "#F4A261"}
+                fillOpacity="0.9"
+              />
+            </svg>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-white">{text.questionTitle}</h2>
+                {todayQuestion && (
+                  <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/70">
+                    {todayQuestion.category}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{text.questionSub}</p>
             </div>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{text.questionSub}</p>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -275,7 +334,7 @@ export function TodayTab({
                 className="flex min-h-[40px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 text-[11px] font-medium text-white/80 hover:bg-white/10 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${refreshingQ ? "animate-spin" : ""}`} />
-                <span>{refreshingQ ? text.questionGenerating : text.questionNewAi}</span>
+                <span>{refreshingQ ? text.questionGenerating : text.questionRefreshOneLeft}</span>
               </button>
             )}
           </div>
@@ -294,7 +353,7 @@ export function TodayTab({
               )}
             </div>
 
-            {/* Same-day Mood Sticker attachment right inside Today's Question */}
+            {/* Same-day Mood Sticker attachment */}
             <div className="mt-3 rounded-2xl border border-white/8 bg-black/20 p-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-medium text-white/70">
@@ -419,7 +478,6 @@ export function TodayTab({
           </div>
         ) : null}
 
-        {/* Past Q&As toggle (read-only preserved stickers!) */}
         {pastQuestions.length > 0 && (
           <div className="mt-4 border-t border-white/8 pt-3">
             <button
@@ -470,12 +528,14 @@ export function TodayTab({
         )}
       </section>
 
-      {/* 2. Daily Morning Missions (supports image upload on BOTH assign and complete!) */}
-      <section className="space-y-3">
-        <h2 className="px-1 text-sm font-semibold text-white">{text.missionSectionTitle}</h2>
+      {/* 2. Daily Morning Missions */}
+      <section className="card-rise space-y-3" style={{ animationDelay: "55ms" }}>
+        <div className="flex items-center gap-2 px-1">
+          <Sparkles className="h-4 w-4 text-sky-300" />
+          <h2 className="text-sm font-semibold text-white">{text.missionSectionTitle}</h2>
+        </div>
 
         <div className="grid gap-4 md:grid-cols-2">
-          {/* Incoming mission for me */}
           <div className="surface-card rounded-3xl p-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-amber-200">
@@ -601,7 +661,6 @@ export function TodayTab({
             )}
           </div>
 
-          {/* Assign mission for partner (with optional reference photo!) */}
           <div className="surface-card rounded-3xl p-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-sky-200">
@@ -703,69 +762,196 @@ export function TodayTab({
         </div>
       </section>
 
-      {/* 3. Polaroid Archive */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-sm font-semibold text-white">{text.archiveTitle}</h2>
-          <span className="tabular-nums text-xs text-white/50">{completedMissions.length}</span>
+      {/* 3. Unified Archive: Polaroids + Voice Drops */}
+      <section
+        ref={archiveSectionRef}
+        className="card-rise space-y-3"
+        style={{ animationDelay: "105ms" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <h2 className="text-sm font-semibold text-white">{text.archiveSectionTitle}</h2>
+
+          <div className="relative grid grid-cols-2 rounded-full border border-white/10 bg-black/30 p-1">
+            <span
+              className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-white/14 transition-transform duration-200 ease-out"
+              style={{
+                transform: archiveTab === "voices" ? "translate3d(100%, 0, 0)" : "translate3d(0, 0, 0)",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveTab("photos");
+                triggerHaptic(8);
+              }}
+              className={`relative z-10 min-h-[34px] rounded-full px-3 text-xs font-semibold transition ${
+                archiveTab === "photos" ? "text-amber-200" : "text-white/60"
+              }`}
+            >
+              {text.archivePhotosTab} ({completedMissions.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveTab("voices");
+                triggerHaptic(8);
+              }}
+              className={`relative z-10 min-h-[34px] rounded-full px-3 text-xs font-semibold transition ${
+                archiveTab === "voices" ? "text-sky-200" : "text-white/60"
+              }`}
+            >
+              {text.archiveVoicesTab} ({voiceDrops.length})
+            </button>
+          </div>
         </div>
 
-        {completedMissions.length === 0 ? (
+        {archiveTab === "photos" ? (
+          completedMissions.length === 0 ? (
+            <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
+              <svg width="68" height="60" viewBox="0 0 68 60" fill="none" aria-hidden="true">
+                <rect x="8" y="6" width="44" height="48" rx="6" transform="rotate(-6 8 6)" fill="#1D2436" stroke="#FFFFFF" strokeOpacity="0.16" />
+                <rect x="18" y="8" width="44" height="48" rx="6" transform="rotate(4 18 8)" fill="#242C42" stroke="#F4A261" strokeOpacity="0.45" />
+                <rect x="23" y="14" width="34" height="26" rx="3" transform="rotate(4 23 14)" fill="#0F1420" />
+                <circle cx="34" cy="24" r="4" fill="#FDE68A" fillOpacity="0.8" />
+                <path d="M23 36l9-7 7 6 6-4 9 7" stroke="#7CB7E8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <p className="mt-3 max-w-xs text-xs leading-relaxed text-[var(--text-secondary)]">
+                {text.archiveEmpty}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {completedMissions.map((m) => {
+                const completer = m.targetRole === me.role ? me.name : partner.name;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setLightboxDragY(0);
+                      setLightboxMission(m);
+                    }}
+                    className="group overflow-hidden rounded-2xl border border-white/12 bg-[#f5f3ee] p-2 pb-3 text-left text-zinc-900 shadow-lg transition hover:-translate-y-0.5 active:scale-[0.98]"
+                  >
+                    <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-zinc-200">
+                      {m.photoDataUrl && (
+                        <img
+                          src={m.photoDataUrl}
+                          alt={m.promptText}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      )}
+                    </div>
+                    <p className="mt-2 line-clamp-1 text-xs font-semibold text-zinc-900">
+                      {m.caption || m.promptText}
+                    </p>
+                    <p className="tabular-nums mt-1 truncate text-[10px] font-medium text-zinc-500">
+                      {completer} · {m.stampATime || m.dateKey}
+                    </p>
+                    {m.stampBTime && (
+                      <p className="tabular-nums truncate text-[10px] text-zinc-500">
+                        {m.stampBTime}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )
+        ) : voiceDrops.length === 0 ? (
           <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
-            <svg width="68" height="60" viewBox="0 0 68 60" fill="none" aria-hidden="true">
-              <rect x="8" y="6" width="44" height="48" rx="6" transform="rotate(-6 8 6)" fill="#1D2436" stroke="#FFFFFF" strokeOpacity="0.16" />
-              <rect x="18" y="8" width="44" height="48" rx="6" transform="rotate(4 18 8)" fill="#242C42" stroke="#F4A261" strokeOpacity="0.45" />
-              <rect x="23" y="14" width="34" height="26" rx="3" transform="rotate(4 23 14)" fill="#0F1420" />
-              <circle cx="34" cy="24" r="4" fill="#FDE68A" fillOpacity="0.8" />
-              <path d="M23 36l9-7 7 6 6-4 9 7" stroke="#7CB7E8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <svg width="72" height="44" viewBox="0 0 72 44" fill="none" aria-hidden="true">
+              <rect x="4" y="16" width="5" height="12" rx="2.5" fill="#7CB7E8" fillOpacity="0.4" />
+              <rect x="14" y="10" width="5" height="24" rx="2.5" fill="#7CB7E8" fillOpacity="0.65" />
+              <rect x="24" y="5" width="5" height="34" rx="2.5" fill="#F4A261" fillOpacity="0.85" />
+              <rect x="34" y="12" width="5" height="20" rx="2.5" fill="#7CB7E8" fillOpacity="0.7" />
+              <rect x="44" y="8" width="5" height="28" rx="2.5" fill="#7CB7E8" fillOpacity="0.55" />
+              <rect x="54" y="14" width="5" height="16" rx="2.5" fill="#7CB7E8" fillOpacity="0.45" />
+              <rect x="64" y="18" width="4" height="8" rx="2" fill="#7CB7E8" fillOpacity="0.3" />
             </svg>
             <p className="mt-3 max-w-xs text-xs leading-relaxed text-[var(--text-secondary)]">
-              {text.archiveEmpty}
+              {text.voiceArchiveEmpty}
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {completedMissions.map((m) => {
-              const completer = m.targetRole === me.role ? me.name : partner.name;
+          <div className="space-y-2.5">
+            {voiceDrops.map((drop) => {
+              const isMine = drop.senderRole === me.role;
+              const senderName = isMine ? me.name : partner.name;
+              const isPlaying = playingVoiceId === drop.id;
               return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setLightboxDragY(0);
-                    setLightboxMission(m);
-                  }}
-                  className="group overflow-hidden rounded-2xl border border-white/12 bg-[#f5f3ee] p-2 pb-3 text-left text-zinc-900 shadow-lg transition hover:-translate-y-0.5 active:scale-[0.98]"
+                <div
+                  key={drop.id}
+                  className={`surface-card flex items-center gap-3 rounded-2xl p-3.5 transition ${
+                    isMine ? "" : "border-sky-300/20 bg-sky-400/[0.06]"
+                  }`}
                 >
-                  <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-zinc-200">
-                    {m.photoDataUrl && (
-                      <img
-                        src={m.photoDataUrl}
-                        alt={m.promptText}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                      />
+                  <button
+                    type="button"
+                    onClick={() => togglePlayVoice(drop.id, drop.audioDataUrl)}
+                    aria-label={isPlaying ? "Pause" : "Play"}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+                      isMine ? "bg-white/15 text-white" : "bg-sky-400 text-zinc-950"
+                    }`}
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Play className="ml-0.5 h-4 w-4 fill-current" />
                     )}
-                  </div>
-                  <p className="mt-2 line-clamp-1 text-xs font-semibold text-zinc-900">
-                    {m.caption || m.promptText}
-                  </p>
-                  <p className="tabular-nums mt-1 truncate text-[10px] font-medium text-zinc-500">
-                    {completer} · {m.stampATime || m.dateKey}
-                  </p>
-                  {m.stampBTime && (
-                    <p className="tabular-nums truncate text-[10px] text-zinc-500">
-                      {m.stampBTime}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-white">{senderName}</span>
+                      <span className="tabular-nums rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium text-white/70">
+                        {(drop.durationMs / 1000).toFixed(1)}s
+                      </span>
+                      {isPlaying && (
+                        <span className="flex items-center gap-0.5">
+                          {[0, 1, 2, 3].map((b) => (
+                            <span
+                              key={b}
+                              className="animate-wave h-3 w-0.5 rounded-full bg-sky-300"
+                              style={{ animationDelay: `${b * 0.12}s` }}
+                            />
+                          ))}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-white/85">
+                      {drop.caption || (
+                        <span className="inline-flex items-center gap-1 text-white/55">
+                          <Volume2 className="h-3 w-3" />
+                          {text.voiceTitle}
+                        </span>
+                      )}
                     </p>
+                    <p className="tabular-nums mt-0.5 truncate text-[10px] text-white/45">
+                      {drop.senderLocalTime}
+                      {drop.partnerLocalTime ? ` · ${drop.partnerLocalTime}` : ""}
+                    </p>
+                  </div>
+
+                  {isMine && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteVoiceDrop(drop.id)}
+                      aria-label={text.delete}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
         )}
       </section>
 
-      {/* Polaroid Lightbox Modal with velocity-based swipe-down dismiss */}
+      {/* Polaroid Lightbox Modal */}
       {lightboxMission && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"

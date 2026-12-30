@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
     const code = normalizeSpaceCode(searchParams.get("code") || "");
     const role = parseRole(searchParams.get("role"));
     const pin = searchParams.get("pin") || "";
+    const isPing = searchParams.get("ping") === "1";
 
     if (!code) {
       return NextResponse.json({ error: "INVALID_CODE" }, { status: 400 });
@@ -38,6 +39,13 @@ export async function GET(request: NextRequest) {
     const access = await verifySpaceAccess(code, pin);
     if (!access.ok) {
       return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    if (isPing) {
+      return NextResponse.json(
+        { updatedAt: access.space.updated_at },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const snapshot = await getSpaceSnapshot(code, role, pin);
@@ -167,7 +175,7 @@ export async function POST(request: NextRequest) {
         break;
 
       case "refresh_question":
-        await refreshTodayQuestion(code);
+        await refreshTodayQuestion(code, role);
         break;
 
       case "add_bucket": {
@@ -203,7 +211,8 @@ export async function POST(request: NextRequest) {
       message.includes("TOO_LARGE") ||
       message.includes("INVALID_") ||
       message.includes("EMPTY_") ||
-      message.includes("LOCKED")
+      message.includes("LOCKED") ||
+      message.includes("REFRESH_LIMIT")
         ? 400
         : 500;
     return NextResponse.json({ error: message }, { status });

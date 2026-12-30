@@ -82,6 +82,8 @@ export interface DailyQuestionEntry {
   myMood: MoodId | null;
   partnerMood: MoodId | null; // null until unlocked
   editableToday: boolean;
+  myRefreshUsed: boolean;
+  canRefresh: boolean;
   myAnswer: string | null;
   myAnsweredAt: number | null;
   partnerAnswered: boolean;
