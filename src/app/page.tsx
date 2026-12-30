@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Clock,
   CloudSun,
+  Download,
   RefreshCw,
   Settings,
   Share2,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { BucketTab } from "@/components/BucketTab";
 import { PermissionsModal } from "@/components/PermissionsModal";
+import { PwaInstallSheet, type BeforeInstallPromptEvent } from "@/components/PwaInstallSheet";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SkyTab } from "@/components/SkyTab";
 import { SpaceGate } from "@/components/SpaceGate";
@@ -83,6 +85,11 @@ export default function WeeHoursPage() {
   const [now, setNow] = useState<Date>(() => new Date());
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installSheetOpen, setInstallSheetOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [isIos, setIsIos] = useState(false);
   const [toast, setToast] = useState<UndoToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -94,15 +101,50 @@ export default function WeeHoursPage() {
     toastTimerRef.current = setTimeout(() => setToast(null), onUndo ? 5000 : 2800);
   }, []);
 
-  // Register Service Worker + check current Push subscription
+  // Register Service Worker + check current Push subscription + detect PWA installability
   useEffect(() => {
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+    if (typeof window === "undefined") return;
+
+    if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js")
         .then(() => getCurrentPushSubscribed())
         .then((sub) => setPushSubscribed(sub))
         .catch(() => {});
     }
+
+    const mq = window.matchMedia("(display-mode: standalone)");
+    const checkStandalone = () => {
+      const navStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      setIsStandalone(mq.matches || navStandalone);
+    };
+    checkStandalone();
+    mq.addEventListener?.("change", checkStandalone);
+
+    const ua = navigator.userAgent || "";
+    const iosDevice =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    setIsIos(iosDevice);
+
+    const onBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandalone(true);
+      setInstallSheetOpen(false);
+    };
+
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
+
+    return () => {
+      mq.removeEventListener?.("change", checkStandalone);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
   }, []);
 
   // Phase E: Pause 1s live clock & CSS animations when app is backgrounded/hidden
@@ -142,7 +184,7 @@ export default function WeeHoursPage() {
   }, []);
 
   useEffect(() => {
-    if (settingsOpen || needsRolePick || needsPermsModal) {
+    if (settingsOpen || needsRolePick || needsPermsModal || installSheetOpen) {
       document.documentElement.dataset.modalOpen = "true";
     } else {
       delete document.documentElement.dataset.modalOpen;
@@ -150,7 +192,7 @@ export default function WeeHoursPage() {
     return () => {
       delete document.documentElement.dataset.modalOpen;
     };
-  }, [settingsOpen, needsRolePick, needsPermsModal]);
+  }, [settingsOpen, needsRolePick, needsPermsModal, installSheetOpen]);
 
   // Hydrate settings + URL params + SWR cached snapshot
   useEffect(() => {
@@ -837,21 +879,57 @@ export default function WeeHoursPage() {
     }
   };
 
+  const handleTriggerNativeInstall = useCallback(async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        setDeferredInstallPrompt(null);
+        setInstallSheetOpen(false);
+        showToast(lang === "ko" ? "홈 화면에 설치되었어요" : "Added to your Home Screen");
+      }
+    } catch {
+      // ignore dismissed or aborted prompt
+    }
+  }, [deferredInstallPrompt, lang, showToast]);
+
+  const handleOpenInstall = useCallback(() => {
+    triggerHaptic(10);
+    if (deferredInstallPrompt) {
+      void handleTriggerNativeInstall();
+    } else {
+      setInstallSheetOpen(true);
+    }
+  }, [deferredInstallPrompt, handleTriggerNativeInstall]);
+
   if (!mounted) {
     return <div className="min-h-[100dvh] bg-[#090b10]" />;
   }
 
   if (!spaceCode || (!snapshot && gateError)) {
     return (
-      <SpaceGate
-        lang={lang}
-        onChangeLang={handleChangeLang}
-        initialCode={urlInitialCode}
-        onCreateSpace={handleCreateSpace}
-        onJoinSpace={handleJoinSpace}
-        errorText={gateError}
-        busy={loadingSpace}
-      />
+      <>
+        <SpaceGate
+          lang={lang}
+          onChangeLang={handleChangeLang}
+          initialCode={urlInitialCode}
+          onCreateSpace={handleCreateSpace}
+          onJoinSpace={handleJoinSpace}
+          errorText={gateError}
+          busy={loadingSpace}
+          showInstall={!isStandalone}
+          onOpenInstall={handleOpenInstall}
+        />
+        <PwaInstallSheet
+          open={installSheetOpen}
+          lang={lang}
+          isIos={isIos}
+          canNativePrompt={Boolean(deferredInstallPrompt)}
+          onTriggerNativeInstall={handleTriggerNativeInstall}
+          onClose={() => setInstallSheetOpen(false)}
+        />
+      </>
     );
   }
 
@@ -913,6 +991,17 @@ export default function WeeHoursPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {!isStandalone && (
+            <button
+              type="button"
+              onClick={handleOpenInstall}
+              aria-label={lang === "ko" ? "앱 설치" : "Install app"}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/12 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/20"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{lang === "ko" ? "앱 설치" : "Install"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => handleChangeLang(lang === "ko" ? "en" : "ko")}
@@ -1191,6 +1280,18 @@ export default function WeeHoursPage() {
         }}
         onCopyInvite={handleShareInvite}
         onLeaveSpace={handleLeaveSpace}
+        showInstall={!isStandalone}
+        onOpenInstall={handleOpenInstall}
+      />
+
+      {/* PWA Install Prompt / iOS Safari Guide Sheet */}
+      <PwaInstallSheet
+        open={installSheetOpen}
+        lang={lang}
+        isIos={isIos}
+        canNativePrompt={Boolean(deferredInstallPrompt)}
+        onTriggerNativeInstall={handleTriggerNativeInstall}
+        onClose={() => setInstallSheetOpen(false)}
       />
 
       {/* Undo / Status Toast */}

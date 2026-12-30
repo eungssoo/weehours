@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bell, BellRing, Check, Clock, Copy, Globe, LogOut, MapPin, Search, X } from "lucide-react";
+import {
+  Bell,
+  BellRing,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Globe,
+  LogOut,
+  MapPin,
+  Search,
+  X,
+} from "lucide-react";
 import { QUICK_CITY_PRESETS } from "@/data/presets";
 import { triggerHaptic } from "@/lib/chime";
 import { t } from "@/lib/i18n";
@@ -152,6 +164,8 @@ export function SettingsModal({
   onSaveProfiles,
   onCopyInvite,
   onLeaveSpace,
+  showInstall,
+  onOpenInstall,
 }: {
   open: boolean;
   spaceCode: string;
@@ -176,6 +190,8 @@ export function SettingsModal({
   }) => Promise<void>;
   onCopyInvite: () => void;
   onLeaveSpace: () => void;
+  showInstall?: boolean;
+  onOpenInstall?: () => void;
 }) {
   const text = t(lang);
   const [nameA, setNameA] = useState(partnerA.name);
@@ -298,6 +314,20 @@ export function SettingsModal({
             <span>{pushSubscribed ? text.pushEnabled : text.pushEnable}</span>
           </button>
         </div>
+
+        {showInstall && onOpenInstall && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenInstall();
+            }}
+            className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/12 px-3 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/18"
+          >
+            <Download className="h-3.5 w-3.5 text-amber-300" />
+            <span>{lang === "ko" ? "홈 화면에 앱으로 설치" : "Install app to Home Screen"}</span>
+          </button>
+        )}
 
         {/* Language */}
         <div className="mt-4 rounded-2xl border border-white/8 bg-black/25 p-3">

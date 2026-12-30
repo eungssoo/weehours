@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Clock, Globe, KeyRound, PlusCircle } from "lucide-react";
+import { ArrowRight, Clock, Download, Globe, KeyRound, PlusCircle } from "lucide-react";
 import { DEFAULT_CITY_A, DEFAULT_CITY_B } from "@/data/presets";
 import { t } from "@/lib/i18n";
 import { getCityTimeInfo, getSkyGradient } from "@/lib/skyUtils";
@@ -15,6 +15,8 @@ export function SpaceGate({
   onJoinSpace,
   errorText,
   busy,
+  showInstall,
+  onOpenInstall,
 }: {
   lang: AppLang;
   onChangeLang: (l: AppLang) => void;
@@ -29,6 +31,8 @@ export function SpaceGate({
   onJoinSpace: (code: string, pin: string) => Promise<void>;
   errorText: string | null;
   busy: boolean;
+  showInstall?: boolean;
+  onOpenInstall?: () => void;
 }) {
   const text = t(lang);
   const [mode, setMode] = useState<"create" | "join">(initialCode ? "join" : "create");
@@ -71,7 +75,17 @@ export function SpaceGate({
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md space-y-5">
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {showInstall && onOpenInstall && (
+            <button
+              type="button"
+              onClick={onOpenInstall}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/12 px-3.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/20"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{lang === "ko" ? "앱 설치" : "Install"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onChangeLang(lang === "ko" ? "en" : "ko")}
