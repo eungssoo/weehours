@@ -165,15 +165,17 @@ export async function POST(request: NextRequest) {
         );
         break;
 
-      case "answer_question":
-        await answerDailyQuestion(
+      case "answer_question": {
+        const res = await answerDailyQuestion(
           code,
           String(body.questionId || ""),
           role,
           String(body.answerText || ""),
           typeof body.mood === "string" ? (body.mood as MoodId) : null
         );
+        meta = res;
         break;
+      }
 
       case "refresh_question":
         await refreshTodayQuestion(code, role);

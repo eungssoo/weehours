@@ -1,6 +1,6 @@
 import { DEFAULT_CITY_A, DEFAULT_CITY_B, STARTER_BUCKET_ITEMS } from "@/data/presets";
 import { SIGNAL_LABELS } from "@/lib/i18n";
-import { sanitizeClock } from "@/lib/skyUtils";
+import { getCityTimeInfo, sanitizeClock } from "@/lib/skyUtils";
 import { sendPushToPartner } from "@/lib/webPushServer";
 import type {
   BucketCategory,
@@ -1199,14 +1199,33 @@ export async function answerDailyQuestion(
   role: PartnerRole,
   answerText: string,
   mood?: MoodId | null
-): Promise<void> {
+): Promise<{ pushSent: number }> {
   const clean = answerText.trim().slice(0, 500);
   if (!clean) throw new Error("EMPTY_ANSWER");
   const safeMood = mood && VALID_MOODS.has(mood) ? mood : null;
   const now = Date.now();
   const d1 = getD1();
 
+  const space = await getRawSpace(code);
+  const senderName =
+    role === "a" ? space?.partner_a_name || "Partner" : space?.partner_b_name || "Partner";
+  const targetRole: PartnerRole = role === "a" ? "b" : "a";
+
+  let wasAlreadyAnswered = false;
+  let partnerAlreadyAnswered = false;
+  let questionDateKey = todayUtcDateKey();
+
   if (d1) {
+    const existing = await d1
+      .prepare("SELECT date_key, answer_a, answer_b FROM daily_questions WHERE id = ? AND space_code = ?")
+      .bind(questionId, code)
+      .first<{ date_key: string; answer_a: string | null; answer_b: string | null }>();
+    if (existing) {
+      questionDateKey = existing.date_key;
+      wasAlreadyAnswered = role === "a" ? Boolean(existing.answer_a) : Boolean(existing.answer_b);
+      partnerAlreadyAnswered = role === "a" ? Boolean(existing.answer_b) : Boolean(existing.answer_a);
+    }
+
     const colAns = role === "a" ? "answer_a" : "answer_b";
     const colTs = role === "a" ? "answered_a_at" : "answered_b_at";
     const colMood = role === "a" ? "mood_a" : "mood_b";
@@ -1224,24 +1243,147 @@ export async function answerDailyQuestion(
         .run();
     }
     await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
-    return;
+  } else {
+    const local = await readLocalDb();
+    const q = local.questions.find((item) => item.id === questionId && item.space_code === code);
+    if (q) {
+      questionDateKey = q.date_key;
+      wasAlreadyAnswered = role === "a" ? Boolean(q.answer_a) : Boolean(q.answer_b);
+      partnerAlreadyAnswered = role === "a" ? Boolean(q.answer_b) : Boolean(q.answer_a);
+      if (role === "a") {
+        q.answer_a = clean;
+        q.answered_a_at = now;
+        if (safeMood) q.mood_a = safeMood;
+      } else {
+        q.answer_b = clean;
+        q.answered_b_at = now;
+        if (safeMood) q.mood_b = safeMood;
+      }
+    }
+    if (local.spaces[code]) local.spaces[code].updated_at = now;
+    await writeLocalDb(local);
   }
 
-  const local = await readLocalDb();
-  const q = local.questions.find((item) => item.id === questionId && item.space_code === code);
-  if (q) {
-    if (role === "a") {
-      q.answer_a = clean;
-      q.answered_a_at = now;
-      if (safeMood) q.mood_a = safeMood;
-    } else {
-      q.answer_b = clean;
-      q.answered_b_at = now;
-      if (safeMood) q.mood_b = safeMood;
-    }
+  let pushSent = 0;
+  if (!wasAlreadyAnswered) {
+    pushSent = await sendPushToPartner(code, targetRole, (partnerLang) => ({
+      title: `WeeHours · ${senderName}`,
+      body: partnerAlreadyAnswered
+        ? partnerLang === "ko"
+          ? "오늘의 1질문 답변이 공개됐어요. 지금 확인해 보세요."
+          : "Today's question answers are now unlocked!"
+        : partnerLang === "ko"
+          ? "오늘의 1질문에 답변을 남겼어요. 나도 답하면 바로 공개돼요."
+          : "Answered today's question. Reply to unlock both!",
+      url: `/?space=${encodeURIComponent(code)}&tab=today`,
+      tag: `weehours-question-${questionDateKey}`,
+    }));
   }
-  if (local.spaces[code]) local.spaces[code].updated_at = now;
-  await writeLocalDb(local);
+
+  return { pushSent };
+}
+
+export async function sendDueQuestionReminders(now = new Date()): Promise<{
+  checked: number;
+  due: number;
+  sent: number;
+  skippedAnswered: number;
+  skippedAlreadyReminded: number;
+}> {
+  const d1 = getD1();
+  if (!d1) {
+    return { checked: 0, due: 0, sent: 0, skippedAnswered: 0, skippedAlreadyReminded: 0 };
+  }
+
+  const nowMs = now.getTime();
+  const utcDateKey = now.toISOString().slice(0, 10);
+
+  const targetsRes = await d1
+    .prepare(
+      `SELECT DISTINCT p.space_code, p.role, s.partner_a_tz, s.partner_b_tz
+       FROM push_subscriptions p
+       INNER JOIN spaces s ON s.code = p.space_code`
+    )
+    .all<{
+      space_code: string;
+      role: PartnerRole;
+      partner_a_tz: string;
+      partner_b_tz: string;
+    }>();
+
+  const targets = targetsRes.results || [];
+  let due = 0;
+  let sent = 0;
+  let skippedAnswered = 0;
+  let skippedAlreadyReminded = 0;
+
+  for (const target of targets) {
+    const tz = target.role === "a" ? target.partner_a_tz : target.partner_b_tz;
+    const localInfo = getCityTimeInfo(now, tz || "UTC", "en");
+    const localHour = Math.floor(localInfo.hourFloat);
+    if (localHour !== 23) continue;
+
+    due += 1;
+
+    const already = await d1
+      .prepare(
+        "SELECT sent_at FROM question_reminders WHERE space_code = ? AND role = ? AND local_date = ?"
+      )
+      .bind(target.space_code, target.role, localInfo.dateKey)
+      .first<{ sent_at: number }>();
+    if (already) {
+      skippedAlreadyReminded += 1;
+      continue;
+    }
+
+    const qRow = await d1
+      .prepare("SELECT answer_a, answer_b FROM daily_questions WHERE space_code = ? AND date_key = ?")
+      .bind(target.space_code, utcDateKey)
+      .first<{ answer_a: string | null; answer_b: string | null }>();
+    const hasAnswered =
+      qRow && (target.role === "a" ? Boolean(qRow.answer_a) : Boolean(qRow.answer_b));
+    if (hasAnswered) {
+      skippedAnswered += 1;
+      continue;
+    }
+
+    const delivered = await sendPushToPartner(target.space_code, target.role, (partnerLang) => ({
+      title: partnerLang === "ko" ? "WeeHours · 오늘의 1질문" : "WeeHours · Today's Question",
+      body:
+        partnerLang === "ko"
+          ? "오후 11시예요. 잠들기 전에 오늘의 1질문에 답해 보세요."
+          : "It's 11 PM. Answer today's question before bed.",
+      url: `/?space=${encodeURIComponent(target.space_code)}&tab=today`,
+      tag: `weehours-q-remind-${localInfo.dateKey}`,
+    }));
+
+    if (delivered > 0) sent += delivered;
+
+    await d1
+      .prepare(
+        "INSERT OR IGNORE INTO question_reminders (space_code, role, local_date, sent_at) VALUES (?, ?, ?, ?)"
+      )
+      .bind(target.space_code, target.role, localInfo.dateKey, nowMs)
+      .run();
+  }
+
+  // Keep question_reminders table tiny (prune entries older than 7 days)
+  try {
+    await d1
+      .prepare("DELETE FROM question_reminders WHERE sent_at < ?")
+      .bind(nowMs - 7 * 24 * 3600 * 1000)
+      .run();
+  } catch {
+    // non-fatal cleanup
+  }
+
+  return {
+    checked: targets.length,
+    due,
+    sent,
+    skippedAnswered,
+    skippedAlreadyReminded,
+  };
 }
 
 export async function refreshTodayQuestion(code: string, role: PartnerRole): Promise<void> {

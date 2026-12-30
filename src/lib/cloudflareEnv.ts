@@ -17,6 +17,7 @@ export interface WeeHoursCloudflareEnv {
   GEMINI_API_KEY?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
+  CRON_SECRET?: string;
   ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
 }
 
@@ -30,7 +31,9 @@ export function getCloudflareEnv(): WeeHoursCloudflareEnv {
   return envStorage.getStore() || {};
 }
 
-export function getEnvSecret(key: "GEMINI_API_KEY" | "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY"): string {
+export function getEnvSecret(
+  key: "GEMINI_API_KEY" | "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY" | "CRON_SECRET"
+): string {
   const cfVal = getCloudflareEnv()[key];
   if (cfVal && cfVal.trim()) return cfVal.trim();
   const procVal = typeof process !== "undefined" ? process.env?.[key] : undefined;
