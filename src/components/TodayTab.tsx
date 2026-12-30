@@ -4,8 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Dices,
   ImagePlus,
   Lock,
@@ -35,6 +33,13 @@ import type {
 } from "@/types/weehours";
 import { ALL_MOODS, MoodSticker } from "./MoodStickers";
 
+export type ArchiveSubTab = "missions" | "questions" | "voices";
+const ARCHIVE_TAB_ORDER: Record<ArchiveSubTab, number> = {
+  missions: 0,
+  questions: 1,
+  voices: 2,
+};
+
 export function TodayTab({
   me,
   partner,
@@ -44,7 +49,7 @@ export function TodayTab({
   voiceDrops,
   todayQuestion,
   pastQuestions,
-  initialArchiveSubTab = "photos",
+  initialArchiveSubTab = "missions",
   now,
   lang,
   onAssignMission,
@@ -63,7 +68,7 @@ export function TodayTab({
   voiceDrops: VoiceDropEntry[];
   todayQuestion: DailyQuestionEntry | null;
   pastQuestions: DailyQuestionEntry[];
-  initialArchiveSubTab?: "photos" | "voices";
+  initialArchiveSubTab?: ArchiveSubTab;
   now: Date;
   lang: AppLang;
   onAssignMission: (
@@ -107,8 +112,8 @@ export function TodayTab({
   const promptPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const archiveSectionRef = useRef<HTMLElement | null>(null);
 
-  // Archive sub-tab (Polaroids | Voice Drops)
-  const [archiveTab, setArchiveTab] = useState<"photos" | "voices">(initialArchiveSubTab);
+  // Unified Archive sub-tab (Today's Missions | Q&A + Stickers | Voice Drops)
+  const [archiveTab, setArchiveTab] = useState<ArchiveSubTab>(initialArchiveSubTab);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
@@ -132,7 +137,6 @@ export function TodayTab({
   const [draftMood, setDraftMood] = useState<MoodId | null>(todayQuestion?.myMood || null);
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
   const [refreshingQ, setRefreshingQ] = useState(false);
-  const [showPastQ, setShowPastQ] = useState(false);
   const [showBothLangs, setShowBothLangs] = useState(false);
 
   useEffect(() => {
@@ -160,6 +164,13 @@ export function TodayTab({
   const pendingForMe = missions.filter((m) => m.targetRole === me.role && !m.completedAt);
   const pendingForPartner = missions.filter((m) => m.targetRole === partner.role && !m.completedAt);
   const completedMissions = missions.filter((m) => Boolean(m.completedAt && m.photoDataUrl));
+  const archivedQuestions: DailyQuestionEntry[] = [
+    ...(todayQuestion &&
+    (todayQuestion.myAnswer || todayQuestion.partnerAnswered || todayQuestion.myMood)
+      ? [todayQuestion]
+      : []),
+    ...pastQuestions,
+  ];
 
   const togglePlayVoice = (id: string, src: string) => {
     if (playingVoiceId === id && audioElRef.current) {
@@ -477,58 +488,9 @@ export function TodayTab({
             )}
           </div>
         ) : null}
-
-        {pastQuestions.length > 0 && (
-          <div className="mt-4 border-t border-white/8 pt-3">
-            <button
-              type="button"
-              onClick={() => setShowPastQ((v) => !v)}
-              className="flex min-h-[38px] w-full items-center justify-between text-xs font-medium text-white/65 hover:text-white"
-            >
-              <span>
-                {text.questionPastTitle} ({pastQuestions.length})
-              </span>
-              {showPastQ ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-            {showPastQ && (
-              <div className="mt-3 space-y-2.5">
-                {pastQuestions.map((pq) => (
-                  <div key={pq.id} className="rounded-2xl border border-white/8 bg-black/20 p-3">
-                    <p className="tabular-nums text-[10px] text-white/45">{pq.dateKey}</p>
-                    <p className="mt-0.5 text-xs font-semibold text-white/90">
-                      {lang === "ko" ? pq.questionKo : pq.questionEn}
-                    </p>
-                    {pq.unlocked ? (
-                      <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                        <div className="rounded-xl bg-white/[0.04] p-2.5 text-white/85">
-                          <div className="mb-1 flex items-center justify-between">
-                            <span className="font-semibold text-amber-200">{me.name}</span>
-                            {pq.myMood && <MoodSticker mood={pq.myMood} size={20} />}
-                          </div>
-                          <p>{pq.myAnswer}</p>
-                        </div>
-                        <div className="rounded-xl bg-sky-400/[0.06] p-2.5 text-white/85">
-                          <div className="mb-1 flex items-center justify-between">
-                            <span className="font-semibold text-sky-200">{partner.name}</span>
-                            {pq.partnerMood && <MoodSticker mood={pq.partnerMood} size={20} />}
-                          </div>
-                          <p>{pq.partnerAnswer}</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="mt-1.5 text-[11px] text-white/45">
-                        {lang === "ko" ? "미공개 질문" : "Not unlocked yet"}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </section>
 
-      {/* 2. Daily Morning Missions */}
+      {/* 2. Today's Missions */}
       <section className="card-rise space-y-3" style={{ animationDelay: "55ms" }}>
         <div className="flex items-center gap-2 px-1">
           <Sparkles className="h-4 w-4 text-sky-300" />
@@ -762,33 +724,45 @@ export function TodayTab({
         </div>
       </section>
 
-      {/* 3. Unified Archive: Polaroids + Voice Drops */}
+      {/* 3. Unified Archive: Today's Missions + Q&A & Stickers + Voice Drops */}
       <section
         ref={archiveSectionRef}
         className="card-rise space-y-3"
         style={{ animationDelay: "105ms" }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex flex-col gap-2.5 px-1 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-sm font-semibold text-white">{text.archiveSectionTitle}</h2>
 
-          <div className="relative grid grid-cols-2 rounded-full border border-white/10 bg-black/30 p-1">
+          <div className="relative grid grid-cols-3 rounded-full border border-white/10 bg-black/30 p-1">
             <span
-              className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-white/14 transition-transform duration-200 ease-out"
+              className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-white/14 transition-transform duration-200 ease-out"
               style={{
-                transform: archiveTab === "voices" ? "translate3d(100%, 0, 0)" : "translate3d(0, 0, 0)",
+                transform: `translate3d(${ARCHIVE_TAB_ORDER[archiveTab] * 100}%, 0, 0)`,
               }}
             />
             <button
               type="button"
               onClick={() => {
-                setArchiveTab("photos");
+                setArchiveTab("missions");
                 triggerHaptic(8);
               }}
-              className={`relative z-10 min-h-[34px] rounded-full px-3 text-xs font-semibold transition ${
-                archiveTab === "photos" ? "text-amber-200" : "text-white/60"
+              className={`relative z-10 min-h-[34px] truncate rounded-full px-2.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
+                archiveTab === "missions" ? "text-amber-200" : "text-white/60"
               }`}
             >
-              {text.archivePhotosTab} ({completedMissions.length})
+              {text.archiveMissionsTab} ({completedMissions.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveTab("questions");
+                triggerHaptic(8);
+              }}
+              className={`relative z-10 min-h-[34px] truncate rounded-full px-2.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
+                archiveTab === "questions" ? "text-emerald-200" : "text-white/60"
+              }`}
+            >
+              {text.archiveQuestionsTab} ({archivedQuestions.length})
             </button>
             <button
               type="button"
@@ -796,7 +770,7 @@ export function TodayTab({
                 setArchiveTab("voices");
                 triggerHaptic(8);
               }}
-              className={`relative z-10 min-h-[34px] rounded-full px-3 text-xs font-semibold transition ${
+              className={`relative z-10 min-h-[34px] truncate rounded-full px-2.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
                 archiveTab === "voices" ? "text-sky-200" : "text-white/60"
               }`}
             >
@@ -805,7 +779,7 @@ export function TodayTab({
           </div>
         </div>
 
-        {archiveTab === "photos" ? (
+        {archiveTab === "missions" ? (
           completedMissions.length === 0 ? (
             <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
               <svg width="68" height="60" viewBox="0 0 68 60" fill="none" aria-hidden="true">
@@ -846,6 +820,9 @@ export function TodayTab({
                     <p className="mt-2 line-clamp-1 text-xs font-semibold text-zinc-900">
                       {m.caption || m.promptText}
                     </p>
+                    <p className="line-clamp-1 text-[10px] text-zinc-500">
+                      {m.caption ? m.promptText : completer}
+                    </p>
                     <p className="tabular-nums mt-1 truncate text-[10px] font-medium text-zinc-500">
                       {completer} · {m.stampATime || m.dateKey}
                     </p>
@@ -857,6 +834,121 @@ export function TodayTab({
                   </button>
                 );
               })}
+            </div>
+          )
+        ) : archiveTab === "questions" ? (
+          archivedQuestions.length === 0 ? (
+            <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
+              <svg width="68" height="54" viewBox="0 0 68 54" fill="none" aria-hidden="true">
+                <rect x="6" y="10" width="56" height="36" rx="10" fill="#1A2236" stroke="#34D399" strokeOpacity="0.45" strokeWidth="1.5" />
+                <path d="M10 16l24 15 24-15" stroke="#F4A261" strokeOpacity="0.65" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="34" cy="30" r="6" fill="#34D399" fillOpacity="0.85" />
+              </svg>
+              <p className="mt-3 max-w-xs text-xs leading-relaxed text-[var(--text-secondary)]">
+                {text.questionPastEmpty}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {archivedQuestions.map((q) => (
+                <article
+                  key={q.id}
+                  className="surface-card rounded-3xl p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="tabular-nums text-[11px] font-semibold text-white/60">
+                        {q.dateKey}
+                      </span>
+                      <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/65">
+                        {q.category}
+                      </span>
+                    </div>
+                    {q.unlocked ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>{lang === "ko" ? "공개됨" : "Unlocked"}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-0.5 text-[10px] font-medium text-white/60">
+                        <Lock className="h-3 w-3" />
+                        <span>{lang === "ko" ? "답변 대기" : "Waiting"}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-2 text-sm font-semibold leading-snug text-white">
+                    {lang === "ko" ? q.questionKo : q.questionEn}
+                  </p>
+                  {showBothLangs && (
+                    <p className="mt-1 text-xs text-white/55">
+                      {lang === "ko" ? q.questionEn : q.questionKo}
+                    </p>
+                  )}
+
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                    {/* My archived sticker & answer */}
+                    <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-amber-200">{me.name}</span>
+                        {q.myMood && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
+                            <MoodSticker mood={q.myMood} size={22} />
+                            <span>{MOOD_LABELS[q.myMood][lang]}</span>
+                          </span>
+                        )}
+                      </div>
+                      {q.myAnswer ? (
+                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
+                          {q.myAnswer}
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-[11px] text-white/45">
+                          {lang === "ko" ? "아직 답변을 남기지 않았어요" : "Not answered yet"}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Partner archived sticker & answer (sealed until unlocked) */}
+                    {q.unlocked ? (
+                      <div className="rounded-2xl border border-sky-400/20 bg-sky-400/[0.07] p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-sky-200">
+                            {partner.name}
+                          </span>
+                          {q.partnerMood && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
+                              <MoodSticker mood={q.partnerMood} size={22} />
+                              <span>{MOOD_LABELS[q.partnerMood][lang]}</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
+                          {q.partnerAnswer}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/12 bg-black/20 p-3">
+                        <span className="text-[11px] font-semibold text-sky-200/80">
+                          {partner.name}
+                        </span>
+                        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/55">
+                          <Lock className="h-3 w-3 shrink-0 text-amber-300/80" />
+                          <span>
+                            {q.partnerAnswered
+                              ? lang === "ko"
+                                ? "답변 완료 · 나도 답하면 공개돼요"
+                                : "Answered · reply to reveal"
+                              : lang === "ko"
+                                ? "상대방 답변을 기다리는 중"
+                                : "Waiting for partner's reply"}
+                          </span>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
           )
         ) : voiceDrops.length === 0 ? (
@@ -1010,6 +1102,18 @@ export function TodayTab({
               <p className="mt-1 text-base font-semibold text-zinc-900">
                 “{lightboxMission.caption}”
               </p>
+            )}
+            {lightboxMission.promptPhotoDataUrl && (
+              <div className="mt-2.5 flex items-center gap-2.5 rounded-xl bg-zinc-200/70 p-2">
+                <img
+                  src={lightboxMission.promptPhotoDataUrl}
+                  alt="Mission reference"
+                  className="h-11 w-14 rounded-lg object-cover"
+                />
+                <span className="text-[11px] font-medium text-zinc-600">
+                  {lang === "ko" ? "미션 참고 사진" : "Mission reference photo"}
+                </span>
+              </div>
             )}
             <div className="tabular-nums mt-3 grid grid-cols-2 gap-2 rounded-xl bg-zinc-200/80 p-2.5 text-[11px] text-zinc-700">
               <div>

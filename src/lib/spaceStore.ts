@@ -633,11 +633,11 @@ export async function getSpaceSnapshot(
         .bind(space.code)
         .all<RawVoiceRow>(),
       d1
-        .prepare("SELECT * FROM missions WHERE space_code = ? ORDER BY created_at DESC LIMIT 60")
+        .prepare("SELECT * FROM missions WHERE space_code = ? ORDER BY created_at DESC LIMIT 90")
         .bind(space.code)
         .all<RawMissionRow>(),
       d1
-        .prepare("SELECT * FROM daily_questions WHERE space_code = ? ORDER BY date_key DESC LIMIT 45")
+        .prepare("SELECT * FROM daily_questions WHERE space_code = ? ORDER BY date_key DESC LIMIT 90")
         .bind(space.code)
         .all<RawQuestionRow>(),
       d1
@@ -663,11 +663,11 @@ export async function getSpaceSnapshot(
     missions = local.missions
       .filter((m) => m.space_code === space.code)
       .sort((a, b) => b.created_at - a.created_at)
-      .slice(0, 60);
+      .slice(0, 90);
     questions = local.questions
       .filter((q) => q.space_code === space.code)
       .sort((a, b) => b.date_key.localeCompare(a.date_key))
-      .slice(0, 45);
+      .slice(0, 90);
     bucketItems = local.bucketItems
       .filter((b) => b.space_code === space.code)
       .sort((a, b) => a.done - b.done || b.created_at - a.created_at)

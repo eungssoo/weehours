@@ -60,7 +60,9 @@ export default function WeeHoursPage() {
   const [lang, setLang] = useState<AppLang>("ko");
   const [tab, setTab] = useState<AppTab>("sky");
   const [tabDir, setTabDir] = useState<"left" | "right">("right");
-  const [archiveSubTab, setArchiveSubTab] = useState<"photos" | "voices">("photos");
+  const [archiveSubTab, setArchiveSubTab] = useState<"missions" | "questions" | "voices">(
+    "missions"
+  );
   const [spaceCode, setSpaceCode] = useState<string>("");
   const [pin, setPin] = useState<string>("");
   const [role, setRole] = useState<PartnerRole>("a");
@@ -297,7 +299,7 @@ export default function WeeHoursPage() {
   }, [settingsOpen]);
 
   const switchTab = useCallback(
-    (next: AppTab, nextArchive: "photos" | "voices" = "photos") => {
+    (next: AppTab, nextArchive: "missions" | "questions" | "voices" = "missions") => {
       if (next === "today") {
         setArchiveSubTab(nextArchive);
       }
@@ -1136,7 +1138,7 @@ export default function WeeHoursPage() {
 
           <button
             type="button"
-            onClick={() => switchTab("today", "photos")}
+            onClick={() => switchTab("today", "missions")}
             className={`relative z-10 flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "today" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}

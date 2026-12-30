@@ -2,7 +2,7 @@
   "id": "/",
   "name": "WeeHours",
   "short_name": "WeeHours",
-  "description": "Two skies, daily morning missions, 10s voice drops, and our bucket list across the time difference.",
+  "description": "Two skies, today's missions, daily Q&A stickers, 10s voice drops, and our bucket list across the time difference.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

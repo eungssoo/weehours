@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "WeeHours — Two Skies, One Space",
   description:
-    "Two live skies, daily morning missions, 10-second voice drops, and a shared bucket list across the time difference.",
+    "Two live skies, today's missions, daily Q&A stickers, 10-second voice drops, and a shared bucket list across the time difference.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
