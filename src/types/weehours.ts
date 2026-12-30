@@ -41,6 +41,7 @@ export interface SignalEntry {
   senderRole: PartnerRole;
   localDate: string;
   tag: SignalTag;
+  message?: string;
   createdAt: number;
 }
 

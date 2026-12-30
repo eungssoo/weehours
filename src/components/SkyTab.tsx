@@ -59,7 +59,7 @@ export function SkyTab({
   onTogglePush: () => Promise<void>;
   onOpenSchedule: () => void;
   onOpenVoiceArchive: () => void;
-  onSendSignal: (localDate: string, tag: SignalTag) => Promise<void>;
+  onSendSignal: (localDate: string, tag: SignalTag, message?: string) => Promise<void>;
   onAddVoiceDrop: (payload: {
     audioDataUrl: string;
     durationMs: number;
@@ -74,7 +74,11 @@ export function SkyTab({
 
   // Signal state (once per sender local day!)
   const [selectedSignalTag, setSelectedSignalTag] = useState<SignalTag>("thinking");
+  const [customSignalText, setCustomSignalText] = useState("");
   const [sendingSignal, setSendingSignal] = useState(false);
+
+  const resolveSignalText = (sig: SignalEntry) =>
+    sig.message?.trim() || SIGNAL_LABELS[sig.tag]?.[lang] || sig.tag;
 
   const myTodaySignal = signals.find(
     (s) => s.senderRole === me.role && s.localDate === myTimeInfo.dateKey
@@ -228,7 +232,9 @@ export function SkyTab({
     triggerHaptic([16, 40, 20]);
     playSoftChime("signal");
     try {
-      await onSendSignal(myTimeInfo.dateKey, selectedSignalTag);
+      const custom = customSignalText.trim().slice(0, 80);
+      await onSendSignal(myTimeInfo.dateKey, selectedSignalTag, custom);
+      setCustomSignalText("");
     } finally {
       setSendingSignal(false);
     }
@@ -292,8 +298,8 @@ export function SkyTab({
                   <p className="text-xs font-semibold text-amber-100">
                     {partner.name} {text.signalReceivedFrom}
                   </p>
-                  <p className="text-xs text-amber-200/80">
-                    “{SIGNAL_LABELS[partnerLatestSignal.tag]?.[lang] || partnerLatestSignal.tag}”
+                  <p className="break-words text-xs text-amber-200/90">
+                    “{resolveSignalText(partnerLatestSignal)}”
                   </p>
                 </div>
               </div>
@@ -304,34 +310,67 @@ export function SkyTab({
             )}
 
             {!myTodaySignal && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {SIGNAL_TAGS.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSignalTag(tag);
-                      triggerHaptic(8);
+              <div className="mt-3 space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {SIGNAL_TAGS.map((tag) => {
+                    const isPresetActive =
+                      !customSignalText.trim() && selectedSignalTag === tag;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSignalTag(tag);
+                          setCustomSignalText("");
+                          triggerHaptic(8);
+                        }}
+                        className={`min-h-[38px] rounded-full border px-3 text-xs font-medium transition ${
+                          isPresetActive
+                            ? "border-amber-400/70 bg-amber-400/20 text-amber-100"
+                            : "border-white/10 bg-white/[0.03] text-white/70 hover:bg-white/[0.07]"
+                        }`}
+                      >
+                        {SIGNAL_LABELS[tag][lang]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="relative">
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={customSignalText}
+                    onChange={(e) => setCustomSignalText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleSendSignalClick();
+                      }
                     }}
-                    className={`min-h-[38px] rounded-full border px-3 text-xs font-medium transition ${
-                      selectedSignalTag === tag
-                        ? "border-amber-400/70 bg-amber-400/20 text-amber-100"
-                        : "border-white/10 bg-white/[0.03] text-white/70 hover:bg-white/[0.07]"
+                    placeholder={text.signalCustomPlaceholder}
+                    className={`min-h-[44px] w-full rounded-2xl border bg-black/30 px-3.5 pr-12 text-sm text-white placeholder:text-white/35 transition focus:outline-none ${
+                      customSignalText.trim()
+                        ? "border-amber-400/65"
+                        : "border-white/10 focus:border-amber-400/60"
                     }`}
-                  >
-                    {SIGNAL_LABELS[tag][lang]}
-                  </button>
-                ))}
+                  />
+                  {customSignalText.length > 0 && (
+                    <span className="tabular-nums pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-white/45">
+                      {customSignalText.length}/80
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
           <div className="mt-4">
             {myTodaySignal ? (
-              <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 px-4 text-sm font-semibold text-emerald-200">
-                <Check className="h-4 w-4" />
-                <span>
-                  {text.signalSentToday} · {SIGNAL_LABELS[myTodaySignal.tag]?.[lang]}
+              <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-2.5 text-center text-sm font-semibold text-emerald-200">
+                <Check className="h-4 w-4 shrink-0" />
+                <span className="break-words">
+                  {text.signalSentToday} · {resolveSignalText(myTodaySignal)}
                 </span>
               </div>
             ) : (

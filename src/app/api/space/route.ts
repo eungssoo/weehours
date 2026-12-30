@@ -110,7 +110,8 @@ export async function POST(request: NextRequest) {
           code,
           role,
           String(body.localDate || ""),
-          String(body.tag || "thinking") as SignalTag
+          String(body.tag || "thinking") as SignalTag,
+          typeof body.message === "string" ? body.message : ""
         );
         meta = res;
         break;

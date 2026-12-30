@@ -51,6 +51,7 @@ interface RawSignalRow {
   sender_role: PartnerRole;
   local_date: string;
   tag: SignalTag;
+  message?: string;
   created_at: number;
 }
 
@@ -721,6 +722,7 @@ export async function getSpaceSnapshot(
         senderRole: s.sender_role,
         localDate: s.local_date,
         tag: s.tag,
+        message: s.message || "",
         createdAt: s.created_at,
       })
     ),
@@ -868,10 +870,12 @@ export async function sendDailySignal(
   code: string,
   role: PartnerRole,
   localDate: string,
-  tag: SignalTag
+  tag: SignalTag,
+  customMessage = ""
 ): Promise<{ sent: boolean; alreadySent: boolean; pushSent: number }> {
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(localDate) ? localDate : todayUtcDateKey();
   const safeTag: SignalTag = VALID_SIGNALS.has(tag) ? tag : "thinking";
+  const cleanMessage = (customMessage || "").trim().slice(0, 80);
   const now = Date.now();
   const space = await getRawSpace(code);
   const senderName =
@@ -889,9 +893,9 @@ export async function sendDailySignal(
     }
     await d1
       .prepare(
-        "INSERT INTO signals (id, space_code, sender_role, local_date, tag, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO signals (id, space_code, sender_role, local_date, tag, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
       )
-      .bind(makeId("sig"), code, role, safeDate, safeTag, now)
+      .bind(makeId("sig"), code, role, safeDate, safeTag, cleanMessage, now)
       .run();
     await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
   } else {
@@ -906,6 +910,7 @@ export async function sendDailySignal(
       sender_role: role,
       local_date: safeDate,
       tag: safeTag,
+      message: cleanMessage,
       created_at: now,
     });
     if (local.spaces[code]) local.spaces[code].updated_at = now;
@@ -915,7 +920,7 @@ export async function sendDailySignal(
   // Send real Web Push notification to partner's subscribed device(s)
   const pushSent = await sendPushToPartner(code, targetRole, (partnerLang) => ({
     title: `WeeHours · ${senderName}`,
-    body: SIGNAL_LABELS[safeTag][partnerLang],
+    body: cleanMessage || SIGNAL_LABELS[safeTag][partnerLang],
     url: `/?space=${encodeURIComponent(code)}&tab=sky`,
     tag: `weehours-signal-${safeDate}`,
   }));

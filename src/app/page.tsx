@@ -658,19 +658,21 @@ export default function WeeHoursPage() {
   };
 
   // Optimistic actions
-  const handleSendSignal = async (localDate: string, tag: SignalTag) => {
+  const handleSendSignal = async (localDate: string, tag: SignalTag, message?: string) => {
     if (!snapshot) return;
     const prev = snapshot;
+    const cleanMessage = (message || "").trim().slice(0, 80);
     const optimistic = {
       id: `sig_opt_${Date.now()}`,
       senderRole: role,
       localDate,
       tag,
+      message: cleanMessage,
       createdAt: Date.now(),
     };
     commitSnapshot({ ...snapshot, signals: [optimistic, ...snapshot.signals] });
     try {
-      const res = await postAction("send_signal", { localDate, tag });
+      const res = await postAction("send_signal", { localDate, tag, message: cleanMessage });
       showToast(res.pushSent && res.pushSent > 0 ? t(lang).pushSentNotice : t(lang).signalSentToday);
     } catch {
       commitSnapshot(prev);
