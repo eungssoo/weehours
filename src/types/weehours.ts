@@ -1,0 +1,121 @@
+export type PartnerRole = "a" | "b";
+export type AppLang = "ko" | "en";
+export type AppTab = "sky" | "today" | "bucket";
+
+export type MoodId =
+  | "cozy"
+  | "sunny"
+  | "sleepy"
+  | "missing"
+  | "hyped"
+  | "rainy"
+  | "coffee"
+  | "focused"
+  | "hungry"
+  | "starry";
+
+export type SignalTag = "thinking" | "morning" | "night" | "miss";
+
+export type BucketCategory = "food" | "places" | "cozy" | "adventure";
+
+export interface CityConfig {
+  name: string;
+  lat: number;
+  lon: number;
+  tz: string;
+}
+
+export interface PartnerProfile {
+  role: PartnerRole;
+  name: string;
+  city: CityConfig;
+  mood: MoodId;
+  moodNote: string;
+  moodUpdatedAt: number;
+}
+
+export interface SignalEntry {
+  id: string;
+  senderRole: PartnerRole;
+  localDate: string;
+  tag: SignalTag;
+  createdAt: number;
+}
+
+export interface VoiceDropEntry {
+  id: string;
+  senderRole: PartnerRole;
+  audioDataUrl: string;
+  durationMs: number;
+  caption: string;
+  senderLocalTime: string;
+  partnerLocalTime: string;
+  createdAt: number;
+}
+
+export interface MissionEntry {
+  id: string;
+  dateKey: string;
+  targetRole: PartnerRole;
+  authorRole: PartnerRole;
+  promptText: string;
+  photoDataUrl: string | null;
+  caption: string;
+  stampATime: string;
+  stampAWeather: string;
+  stampBTime: string;
+  stampBWeather: string;
+  completedAt: number | null;
+  createdAt: number;
+}
+
+export interface DailyQuestionEntry {
+  id: string;
+  dateKey: string;
+  category: string;
+  questionKo: string;
+  questionEn: string;
+  source: "ai" | "curated";
+  myAnswer: string | null;
+  myAnsweredAt: number | null;
+  partnerAnswered: boolean;
+  partnerAnswer: string | null; // null until BOTH have answered!
+  partnerAnsweredAt: number | null;
+  unlocked: boolean;
+  createdAt: number;
+}
+
+export interface BucketItemEntry {
+  id: string;
+  title: string;
+  category: BucketCategory;
+  note: string;
+  addedBy: PartnerRole;
+  done: boolean;
+  doneAt: number | null;
+  createdAt: number;
+}
+
+export interface SpaceSnapshot {
+  code: string;
+  hasPin: boolean;
+  partnerA: PartnerProfile;
+  partnerB: PartnerProfile;
+  signals: SignalEntry[];
+  voiceDrops: VoiceDropEntry[];
+  missions: MissionEntry[];
+  todayQuestion: DailyQuestionEntry | null;
+  pastQuestions: DailyQuestionEntry[];
+  bucketItems: BucketItemEntry[];
+  updatedAt: number;
+}
+
+export interface WeatherSnapshot {
+  temperature: number;
+  weatherCode: number;
+  isDay: boolean;
+  windSpeed: number;
+  sunrise: string;
+  sunset: string;
+  fetchedAt: number;
+}

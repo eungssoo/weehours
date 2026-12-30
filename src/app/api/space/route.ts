@@ -1,0 +1,201 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  addBucketItem,
+  addVoiceDrop,
+  answerDailyQuestion,
+  assignMorningMission,
+  completeMorningMission,
+  createSpace,
+  deleteBucketItem,
+  deleteMission,
+  deleteVoiceDrop,
+  getSpaceSnapshot,
+  normalizeSpaceCode,
+  refreshTodayQuestion,
+  sendDailySignal,
+  toggleBucketItem,
+  updatePartnerMood,
+  updateSpaceProfiles,
+  verifySpaceAccess,
+} from "@/lib/spaceStore";
+import type { BucketCategory, CityConfig, MoodId, PartnerRole, SignalTag } from "@/types/weehours";
+
+function parseRole(raw: unknown): PartnerRole {
+  return raw === "b" ? "b" : "a";
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const code = normalizeSpaceCode(searchParams.get("code") || "");
+    const role = parseRole(searchParams.get("role"));
+    const pin = searchParams.get("pin") || "";
+
+    if (!code) {
+      return NextResponse.json({ error: "INVALID_CODE" }, { status: 400 });
+    }
+
+    const access = await verifySpaceAccess(code, pin);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    const snapshot = await getSpaceSnapshot(code, role, pin);
+    if (!snapshot) {
+      return NextResponse.json({ error: "SPACE_NOT_FOUND" }, { status: 404 });
+    }
+
+    return NextResponse.json(
+      { snapshot },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("GET /api/space error:", err);
+    return NextResponse.json({ error: "SERVER_ERROR" }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = (await request.json()) as Record<string, unknown>;
+    const action = String(body.action || "");
+
+    if (action === "create_space") {
+      const result = await createSpace({
+        nameA: String(body.nameA || "Me"),
+        nameB: String(body.nameB || "Her"),
+        pin: String(body.pin || ""),
+        cityA: body.cityA as CityConfig | undefined,
+        cityB: body.cityB as CityConfig | undefined,
+      });
+      return NextResponse.json(result, { status: 201 });
+    }
+
+    const code = normalizeSpaceCode(String(body.code || ""));
+    const role = parseRole(body.role);
+    const pin = String(body.pin || "");
+
+    const access = await verifySpaceAccess(code, pin);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    let meta: Record<string, unknown> = {};
+
+    switch (action) {
+      case "update_profile":
+        await updateSpaceProfiles(code, {
+          nameA: typeof body.nameA === "string" ? body.nameA : undefined,
+          nameB: typeof body.nameB === "string" ? body.nameB : undefined,
+          cityA: body.cityA as CityConfig | undefined,
+          cityB: body.cityB as CityConfig | undefined,
+        });
+        break;
+
+      case "update_mood":
+        await updatePartnerMood(
+          code,
+          role,
+          String(body.mood || "cozy") as MoodId,
+          String(body.note || "")
+        );
+        break;
+
+      case "send_signal": {
+        const res = await sendDailySignal(
+          code,
+          role,
+          String(body.localDate || ""),
+          String(body.tag || "thinking") as SignalTag
+        );
+        meta = res;
+        break;
+      }
+
+      case "add_voice_drop":
+        await addVoiceDrop(code, role, {
+          audioDataUrl: String(body.audioDataUrl || ""),
+          durationMs: Number(body.durationMs || 0),
+          caption: String(body.caption || ""),
+          senderLocalTime: String(body.senderLocalTime || ""),
+          partnerLocalTime: String(body.partnerLocalTime || ""),
+        });
+        break;
+
+      case "delete_voice_drop":
+        await deleteVoiceDrop(code, String(body.id || ""));
+        break;
+
+      case "assign_mission":
+        await assignMorningMission(
+          code,
+          role,
+          String(body.promptText || ""),
+          String(body.dateKey || "")
+        );
+        break;
+
+      case "complete_mission":
+        await completeMorningMission(code, String(body.missionId || ""), {
+          photoDataUrl: String(body.photoDataUrl || ""),
+          caption: String(body.caption || ""),
+          stampATime: String(body.stampATime || ""),
+          stampAWeather: String(body.stampAWeather || ""),
+          stampBTime: String(body.stampBTime || ""),
+          stampBWeather: String(body.stampBWeather || ""),
+        });
+        break;
+
+      case "delete_mission":
+        await deleteMission(code, String(body.missionId || ""));
+        break;
+
+      case "answer_question":
+        await answerDailyQuestion(
+          code,
+          String(body.questionId || ""),
+          role,
+          String(body.answerText || "")
+        );
+        break;
+
+      case "refresh_question":
+        await refreshTodayQuestion(code);
+        break;
+
+      case "add_bucket": {
+        const id = await addBucketItem(
+          code,
+          role,
+          String(body.title || ""),
+          String(body.category || "places") as BucketCategory,
+          String(body.note || ""),
+          typeof body.id === "string" ? body.id : undefined
+        );
+        meta = { id };
+        break;
+      }
+
+      case "toggle_bucket":
+        await toggleBucketItem(code, String(body.id || ""), Boolean(body.done));
+        break;
+
+      case "delete_bucket":
+        await deleteBucketItem(code, String(body.id || ""));
+        break;
+
+      default:
+        return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 400 });
+    }
+
+    const snapshot = await getSpaceSnapshot(code, role, pin);
+    return NextResponse.json({ snapshot, ...meta }, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "SERVER_ERROR";
+    const status =
+      message.includes("TOO_LARGE") || message.includes("INVALID_") || message.includes("EMPTY_")
+        ? 400
+        : 500;
+    return NextResponse.json({ error: message }, { status });
+  }
+}

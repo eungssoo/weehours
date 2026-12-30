@@ -1,0 +1,36 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export interface D1PreparedStatementLike {
+  bind(...values: unknown[]): D1PreparedStatementLike;
+  first<T = Record<string, unknown>>(columnName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
+  run(): Promise<{ success?: boolean; meta?: Record<string, unknown> }>;
+}
+
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatementLike;
+  batch(statements: D1PreparedStatementLike[]): Promise<unknown[]>;
+}
+
+export interface WeeHoursCloudflareEnv {
+  WEEHOURS_DB?: D1DatabaseLike;
+  GEMINI_API_KEY?: string;
+  ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+}
+
+const envStorage = new AsyncLocalStorage<WeeHoursCloudflareEnv>();
+
+export function runWithCloudflareEnv<T>(env: WeeHoursCloudflareEnv, fn: () => Promise<T>): Promise<T> {
+  return envStorage.run(env, fn);
+}
+
+export function getCloudflareEnv(): WeeHoursCloudflareEnv {
+  return envStorage.getStore() || {};
+}
+
+export function getGeminiApiKey(): string {
+  const cfKey = getCloudflareEnv().GEMINI_API_KEY;
+  if (cfKey && cfKey.trim()) return cfKey.trim();
+  const procKey = typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : undefined;
+  return procKey ? procKey.trim() : "";
+}

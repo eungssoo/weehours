@@ -1,0 +1,13 @@
+{
+  "name": "weehours-app",
+  "pages_build_output_dir": ".cloudflare-assets",
+  "compatibility_date": "2025-03-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "WEEHOURS_DB",
+      "database_name": "weehours-db",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ]
+}
