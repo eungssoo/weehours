@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Compass, Coffee, MapPin, Plus, Trash2, Utensils } from "lucide-react";
 import { STARTER_BUCKET_ITEMS } from "@/data/presets";
+import { triggerHaptic } from "@/lib/chime";
 import { BUCKET_CATEGORY_LABELS, t } from "@/lib/i18n";
 import type { AppLang, BucketCategory, BucketItemEntry, PartnerProfile } from "@/types/weehours";
 
@@ -20,6 +21,155 @@ function CategoryIcon({ cat, className = "h-3.5 w-3.5" }: { cat: BucketCategory;
     case "adventure":
       return <Compass className={className} />;
   }
+}
+
+function SwipeableBucketRow({
+  item,
+  author,
+  lang,
+  onToggle,
+  onDelete,
+}: {
+  item: BucketItemEntry;
+  author: string;
+  lang: AppLang;
+  onToggle: () => void;
+  onDelete: () => void;
+}) {
+  const text = t(lang);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startRef = useRef<{ x: number; y: number; locked: "h" | "v" | null; buzzed: boolean } | null>(
+    null
+  );
+
+  const THRESHOLD = 68;
+
+  return (
+    <li className="relative overflow-hidden rounded-2xl">
+      {/* Mount behind-row hint layer ONLY while actively swiping */}
+      {dragging && dragX !== 0 && (
+        <div
+          className={`pointer-events-none absolute inset-0 flex items-center justify-between px-4 text-xs font-semibold ${
+            dragX > 0 ? "bg-emerald-500/25 text-emerald-200" : "bg-rose-500/25 text-rose-200"
+          }`}
+        >
+          <span className={dragX > 0 ? "opacity-100" : "opacity-0"}>
+            {item.done
+              ? lang === "ko"
+                ? "미완료로"
+                : "Mark undone"
+              : lang === "ko"
+                ? "완료!"
+                : "Done!"}
+          </span>
+          <span className={dragX < 0 ? "opacity-100" : "opacity-0"}>{text.delete}</span>
+        </div>
+      )}
+
+      <div
+        className={`surface-card relative flex items-start gap-2 rounded-2xl p-2.5 pl-2 transition-transform ${
+          item.done ? "opacity-65" : ""
+        }`}
+        style={{
+          transform: `translate3d(${dragX}px, 0, 0)`,
+          transitionDuration: dragging ? "0ms" : "200ms",
+        }}
+        onTouchStart={(e) => {
+          startRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+            locked: null,
+            buzzed: false,
+          };
+        }}
+        onTouchMove={(e) => {
+          const st = startRef.current;
+          if (!st) return;
+          const dx = e.touches[0].clientX - st.x;
+          const dy = e.touches[0].clientY - st.y;
+          if (!st.locked) {
+            if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+            st.locked = Math.abs(dx) > Math.abs(dy) * 1.3 ? "h" : "v";
+          }
+          if (st.locked !== "h") return;
+          setDragging(true);
+          const clamped = Math.max(-108, Math.min(108, dx));
+          setDragX(clamped);
+          if (!st.buzzed && Math.abs(clamped) >= THRESHOLD) {
+            st.buzzed = true;
+            triggerHaptic(12);
+          }
+        }}
+        onTouchEnd={() => {
+          const st = startRef.current;
+          startRef.current = null;
+          setDragging(false);
+          if (st?.locked === "h") {
+            if (dragX >= THRESHOLD) {
+              onToggle();
+            } else if (dragX <= -THRESHOLD) {
+              onDelete();
+            }
+          }
+          setDragX(0);
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic(10);
+            onToggle();
+          }}
+          aria-label={item.done ? "Uncheck" : "Complete"}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-90"
+        >
+          <span
+            className={`flex h-6 w-6 items-center justify-center rounded-lg border transition ${
+              item.done
+                ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                : "border-white/25 bg-black/25 hover:border-amber-400/70"
+            }`}
+          >
+            {item.done && <Check className="h-4 w-4 stroke-[3]" />}
+          </span>
+        </button>
+
+        <div className="min-w-0 flex-1 py-1.5">
+          <p
+            className={`text-sm font-medium leading-snug ${
+              item.done ? "text-white/50 line-through" : "text-white"
+            }`}
+          >
+            {item.title}
+          </p>
+          {item.note && (
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{item.note}</p>
+          )}
+          <div className="mt-1.5 flex items-center gap-2 text-[11px] text-white/45">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-white/70">
+              <CategoryIcon cat={item.category} className="h-2.5 w-2.5" />
+              {BUCKET_CATEGORY_LABELS[item.category][lang]}
+            </span>
+            <span>
+              {lang === "ko"
+                ? `${author} ${text.bucketAddedBy}`
+                : `${text.bucketAddedBy} ${author}`}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={text.delete}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </div>
+    </li>
+  );
 }
 
 export function BucketTab({
@@ -75,6 +225,7 @@ export function BucketTab({
     setAdding(true);
     try {
       await onAddBucket(title.trim(), category, note.trim());
+      triggerHaptic(10);
       setTitle("");
       setNote("");
     } finally {
@@ -195,7 +346,7 @@ export function BucketTab({
         })}
       </div>
 
-      {/* Bucket List */}
+      {/* Swipeable Bucket List */}
       {visibleItems.length === 0 ? (
         <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
           <svg width="64" height="56" viewBox="0 0 64 56" fill="none" aria-hidden="true">
@@ -221,62 +372,14 @@ export function BucketTab({
           {visibleItems.map((item) => {
             const author = item.addedBy === me.role ? me.name : partner.name;
             return (
-              <li
+              <SwipeableBucketRow
                 key={item.id}
-                className={`surface-card flex items-start gap-2 rounded-2xl p-2.5 pl-2 transition ${
-                  item.done ? "opacity-65" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onToggleBucket(item.id, !item.done)}
-                  aria-label={item.done ? "Uncheck" : "Complete"}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-90"
-                >
-                  <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-lg border transition ${
-                      item.done
-                        ? "border-emerald-400 bg-emerald-400 text-zinc-950"
-                        : "border-white/25 bg-black/25 hover:border-amber-400/70"
-                    }`}
-                  >
-                    {item.done && <Check className="h-4 w-4 stroke-[3]" />}
-                  </span>
-                </button>
-
-                <div className="min-w-0 flex-1 py-1.5">
-                  <p
-                    className={`text-sm font-medium leading-snug ${
-                      item.done ? "text-white/50 line-through" : "text-white"
-                    }`}
-                  >
-                    {item.title}
-                  </p>
-                  {item.note && (
-                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{item.note}</p>
-                  )}
-                  <div className="mt-1.5 flex items-center gap-2 text-[11px] text-white/45">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-white/70">
-                      <CategoryIcon cat={item.category} className="h-2.5 w-2.5" />
-                      {BUCKET_CATEGORY_LABELS[item.category][lang]}
-                    </span>
-                    <span>
-                      {lang === "ko"
-                        ? `${author} ${text.bucketAddedBy}`
-                        : `${text.bucketAddedBy} ${author}`}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onDeleteBucket(item)}
-                  aria-label={text.delete}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </li>
+                item={item}
+                author={author}
+                lang={lang}
+                onToggle={() => onToggleBucket(item.id, !item.done)}
+                onDelete={() => onDeleteBucket(item)}
+              />
             );
           })}
         </ul>

@@ -13,8 +13,8 @@ import {
   normalizeSpaceCode,
   refreshTodayQuestion,
   sendDailySignal,
+  setDailyQuestionMood,
   toggleBucketItem,
-  updatePartnerMood,
   updateSpaceProfiles,
   verifySpaceAccess,
 } from "@/lib/spaceStore";
@@ -45,10 +45,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "SPACE_NOT_FOUND" }, { status: 404 });
     }
 
-    return NextResponse.json(
-      { snapshot },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ snapshot }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("GET /api/space error:", err);
     return NextResponse.json({ error: "SERVER_ERROR" }, { status: 500 });
@@ -67,6 +64,10 @@ export async function POST(request: NextRequest) {
         pin: String(body.pin || ""),
         cityA: body.cityA as CityConfig | undefined,
         cityB: body.cityB as CityConfig | undefined,
+        wakeA: typeof body.wakeA === "string" ? body.wakeA : undefined,
+        sleepA: typeof body.sleepA === "string" ? body.sleepA : undefined,
+        wakeB: typeof body.wakeB === "string" ? body.wakeB : undefined,
+        sleepB: typeof body.sleepB === "string" ? body.sleepB : undefined,
       });
       return NextResponse.json(result, { status: 201 });
     }
@@ -89,16 +90,11 @@ export async function POST(request: NextRequest) {
           nameB: typeof body.nameB === "string" ? body.nameB : undefined,
           cityA: body.cityA as CityConfig | undefined,
           cityB: body.cityB as CityConfig | undefined,
+          wakeA: typeof body.wakeA === "string" ? body.wakeA : undefined,
+          sleepA: typeof body.sleepA === "string" ? body.sleepA : undefined,
+          wakeB: typeof body.wakeB === "string" ? body.wakeB : undefined,
+          sleepB: typeof body.sleepB === "string" ? body.sleepB : undefined,
         });
-        break;
-
-      case "update_mood":
-        await updatePartnerMood(
-          code,
-          role,
-          String(body.mood || "cozy") as MoodId,
-          String(body.note || "")
-        );
         break;
 
       case "send_signal": {
@@ -131,7 +127,8 @@ export async function POST(request: NextRequest) {
           code,
           role,
           String(body.promptText || ""),
-          String(body.dateKey || "")
+          String(body.dateKey || ""),
+          typeof body.promptPhotoDataUrl === "string" ? body.promptPhotoDataUrl : null
         );
         break;
 
@@ -150,12 +147,22 @@ export async function POST(request: NextRequest) {
         await deleteMission(code, String(body.missionId || ""));
         break;
 
+      case "set_question_mood":
+        await setDailyQuestionMood(
+          code,
+          String(body.questionId || ""),
+          role,
+          String(body.mood || "cozy") as MoodId
+        );
+        break;
+
       case "answer_question":
         await answerDailyQuestion(
           code,
           String(body.questionId || ""),
           role,
-          String(body.answerText || "")
+          String(body.answerText || ""),
+          typeof body.mood === "string" ? (body.mood as MoodId) : null
         );
         break;
 
@@ -193,7 +200,10 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "SERVER_ERROR";
     const status =
-      message.includes("TOO_LARGE") || message.includes("INVALID_") || message.includes("EMPTY_")
+      message.includes("TOO_LARGE") ||
+      message.includes("INVALID_") ||
+      message.includes("EMPTY_") ||
+      message.includes("LOCKED")
         ? 400
         : 500;
     return NextResponse.json({ error: message }, { status });

@@ -1,5 +1,6 @@
 "use client";
 
+import { Moon, Sun } from "lucide-react";
 import {
   classifyWeatherCode,
   computeDistanceKm,
@@ -8,11 +9,11 @@ import {
   formatWeatherSummary,
   getCityTimeInfo,
   getSkyGradient,
+  isAwakeAt,
   type SkyPhase,
 } from "@/lib/skyUtils";
-import { MOOD_LABELS, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import type { AppLang, PartnerProfile, WeatherSnapshot } from "@/types/weehours";
-import { MoodSticker } from "./MoodStickers";
 
 function SkyAtmosphereSvg({ phase, weatherCode }: { phase: SkyPhase; weatherCode?: number }) {
   const wClass = weatherCode !== undefined ? classifyWeatherCode(weatherCode) : "clear";
@@ -24,7 +25,7 @@ function SkyAtmosphereSvg({ phase, weatherCode }: { phase: SkyPhase; weatherCode
     <svg
       viewBox="0 0 360 170"
       preserveAspectRatio="xMidYMid slice"
-      className="pointer-events-none absolute inset-0 h-full w-full"
+      className="sky-canvas-layer pointer-events-none absolute inset-0 h-full w-full"
       aria-hidden="true"
     >
       {isNight ? (
@@ -84,24 +85,24 @@ function SkyHalf({
   weather,
   lang,
   isSelf,
-  onTapMood,
+  onTapSchedule,
 }: {
   profile: PartnerProfile;
   now: Date;
   weather: WeatherSnapshot | null;
   lang: AppLang;
   isSelf: boolean;
-  onTapMood?: () => void;
+  onTapSchedule?: () => void;
 }) {
-  const text = t(lang);
   const timeInfo = getCityTimeInfo(now, profile.city.tz, lang);
   const bg = getSkyGradient(timeInfo.phase, weather?.weatherCode);
   const shortCity = profile.city.name.split(",")[0];
   const subCity = profile.city.name.split(",").slice(1).join(",").trim();
+  const awakeNow = isAwakeAt(timeInfo.hourFloat, profile.wakeTime, profile.sleepTime);
 
   return (
     <div
-      className="relative flex min-h-[172px] flex-1 flex-col justify-between overflow-hidden p-4 sm:min-h-[208px] sm:p-5"
+      className="relative flex min-h-[168px] flex-1 flex-col justify-between overflow-hidden p-4 sm:min-h-[206px] sm:p-5"
       style={{ background: bg }}
     >
       <SkyAtmosphereSvg phase={timeInfo.phase} weatherCode={weather?.weatherCode} />
@@ -109,7 +110,7 @@ function SkyHalf({
       <div className="relative z-10 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex items-center rounded-full bg-black/30 px-2.5 py-0.5 text-xs font-medium text-white/95 backdrop-blur-md">
+            <span className="inline-flex items-center rounded-full bg-black/35 px-2.5 py-0.5 text-xs font-medium text-white/95">
               {profile.name}
               {isSelf ? (lang === "ko" ? " · 나" : " · You") : ""}
             </span>
@@ -117,37 +118,23 @@ function SkyHalf({
           <h2 className="mt-1.5 truncate text-base font-semibold tracking-tight text-white drop-shadow-sm sm:text-lg">
             {shortCity}
           </h2>
-          {subCity && (
-            <p className="truncate text-xs text-white/75">{subCity}</p>
-          )}
+          {subCity && <p className="truncate text-xs text-white/75">{subCity}</p>}
         </div>
 
-        {/* Clearly labeled Mood Sticker badge so it never looks like time/weather */}
         <button
           type="button"
-          onClick={isSelf ? onTapMood : undefined}
-          disabled={!isSelf}
-          aria-label={`${text.moodBadge}: ${MOOD_LABELS[profile.mood][lang]}`}
-          className={`group flex min-h-[44px] flex-col items-end gap-0.5 rounded-2xl bg-black/30 px-2.5 py-1.5 backdrop-blur-md transition ${
-            isSelf ? "cursor-pointer hover:bg-black/45 active:scale-95" : "cursor-default"
-          }`}
+          onClick={onTapSchedule}
+          className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-medium text-white/90 transition hover:bg-black/50 active:scale-95"
+          title={lang === "ko" ? "기상·취침 시간 변경" : "Edit wake & sleep schedule"}
         >
-          <div className="flex items-center gap-2">
-            <MoodSticker mood={profile.mood} size={34} className="shrink-0 drop-shadow" />
-            <div className="text-left leading-tight">
-              <span className="block text-[10px] font-medium text-white/60">
-                {text.moodBadge}
-              </span>
-              <span className="block text-xs font-semibold text-white/95">
-                {MOOD_LABELS[profile.mood][lang]}
-              </span>
-            </div>
-          </div>
-          {profile.moodNote && (
-            <span className="max-w-[150px] truncate text-[11px] text-white/80">
-              “{profile.moodNote}”
-            </span>
+          {awakeNow ? (
+            <Sun className="h-3.5 w-3.5 text-amber-300" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 text-indigo-200" />
           )}
+          <span className="tabular-nums">
+            {profile.wakeTime}–{profile.sleepTime}
+          </span>
         </button>
       </div>
 
@@ -179,7 +166,7 @@ export function DualSkyCard({
   weatherPartner,
   now,
   lang,
-  onTapMyMood,
+  onOpenSchedule,
 }: {
   me: PartnerProfile;
   partner: PartnerProfile;
@@ -187,13 +174,20 @@ export function DualSkyCard({
   weatherPartner: WeatherSnapshot | null;
   now: Date;
   lang: AppLang;
-  onTapMyMood: () => void;
+  onOpenSchedule: () => void;
 }) {
   const text = t(lang);
-  const overlap = computeOverlapStatus(now, me.city.tz, partner.city.tz);
+  const overlap = computeOverlapStatus(
+    now,
+    me.city.tz,
+    me.wakeTime,
+    me.sleepTime,
+    partner.city.tz,
+    partner.wakeTime,
+    partner.sleepTime
+  );
   const absDiff = Math.abs(overlap.diffHours);
   const distanceKm = computeDistanceKm(me.city, partner.city);
-  const partnerCityShort = partner.city.name.split(",")[0];
   const durationLabel = formatDurationShort(overlap.minutesUntilChange, lang);
 
   let statusSentence = "";
@@ -204,23 +198,23 @@ export function DualSkyCard({
           ? `지금 둘 다 깨어있어요 · ${overlap.changeMyLocalTime}까지 통화하기 좋아요`
           : "지금 둘 다 깨어있어요"
         : overlap.changeMyLocalTime
-          ? `Both awake now · good call window until ${overlap.changeMyLocalTime}`
+          ? `Both awake now · good window until ${overlap.changeMyLocalTime}`
           : "Both awake right now";
   } else if (!overlap.myAwake && overlap.partnerAwake) {
     statusSentence =
       lang === "ko"
-        ? `내 시간은 밤 · ${overlap.changeMyLocalTime}부터 둘 다 깨어있어요 (${durationLabel} 뒤)`
-        : `Late night for you · both awake from ${overlap.changeMyLocalTime} (in ${durationLabel})`;
+        ? `내 취침 시간 · ${overlap.changeMyLocalTime} 기상 후 함께 깨어있어요 (${durationLabel} 뒤)`
+        : `Your sleep hours · both awake at ${overlap.changeMyLocalTime} (in ${durationLabel})`;
   } else if (overlap.myAwake && !overlap.partnerAwake) {
     statusSentence =
       lang === "ko"
-        ? `${partnerCityShort}은 지금 밤 · ${overlap.changeMyLocalTime}부터 둘 다 깨어있어요 (${durationLabel} 뒤)`
-        : `Late night in ${partnerCityShort} · both awake from ${overlap.changeMyLocalTime} (in ${durationLabel})`;
+        ? `${partner.name}님 취침 시간 · 내 시계 ${overlap.changeMyLocalTime}부터 둘 다 깨어있어요 (${durationLabel} 뒤)`
+        : `${partner.name}'s sleep hours · both awake at ${overlap.changeMyLocalTime} (in ${durationLabel})`;
   } else {
     statusSentence =
       lang === "ko"
-        ? `둘 다 자는 시간 · ${overlap.changeMyLocalTime}부터 깨어있어요`
-        : `Quiet night for both · awake from ${overlap.changeMyLocalTime}`;
+        ? `둘 다 취침 시간 · ${overlap.changeMyLocalTime}부터 함께 깨어있어요`
+        : `Quiet hours for both · awake from ${overlap.changeMyLocalTime}`;
   }
 
   const diffBadge = absDiff === 0 ? text.sameTime : `${absDiff}${text.hoursDiffSuffix}`;
@@ -234,7 +228,7 @@ export function DualSkyCard({
           weather={weatherMe}
           lang={lang}
           isSelf={true}
-          onTapMood={onTapMyMood}
+          onTapSchedule={onOpenSchedule}
         />
         <SkyHalf
           profile={partner}
@@ -242,11 +236,12 @@ export function DualSkyCard({
           weather={weatherPartner}
           lang={lang}
           isSelf={false}
+          onTapSchedule={onOpenSchedule}
         />
       </div>
 
-      {/* Horizon Bridge Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a]/95 px-4 py-3 text-xs backdrop-blur-md">
+      {/* Horizon Bridge Strip based on both partners' custom wake/sleep times */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a] px-4 py-3 text-xs">
         <div className="flex items-center gap-2">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${

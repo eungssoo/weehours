@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
+  Clock,
   CloudSun,
-  Copy,
   RefreshCw,
   Settings,
+  Share2,
   Sparkles,
   WifiOff,
 } from "lucide-react";
@@ -16,7 +17,13 @@ import { SkyTab } from "@/components/SkyTab";
 import { SpaceGate } from "@/components/SpaceGate";
 import { TodayTab } from "@/components/TodayTab";
 import { pushBackHandler } from "@/lib/backStack";
+import { runViewTransition, triggerHaptic } from "@/lib/chime";
 import { t } from "@/lib/i18n";
+import {
+  getCurrentPushSubscribed,
+  subscribeSpacePush,
+  unsubscribeSpacePush,
+} from "@/lib/pushClient";
 import type {
   AppLang,
   AppTab,
@@ -50,6 +57,9 @@ export default function WeeHoursPage() {
   const [pin, setPin] = useState<string>("");
   const [role, setRole] = useState<PartnerRole>("a");
   const [needsRolePick, setNeedsRolePick] = useState(false);
+  const [joinRoleChoice, setJoinRoleChoice] = useState<PartnerRole>("b");
+  const [joinWakeTime, setJoinWakeTime] = useState("07:30");
+  const [joinSleepTime, setJoinSleepTime] = useState("23:30");
   const [urlInitialCode, setUrlInitialCode] = useState("");
 
   const [snapshot, setSnapshot] = useState<SpaceSnapshot | null>(null);
@@ -57,6 +67,9 @@ export default function WeeHoursPage() {
   const [gateError, setGateError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const [weatherA, setWeatherA] = useState<WeatherSnapshot | null>(null);
   const [weatherB, setWeatherB] = useState<WeatherSnapshot | null>(null);
@@ -70,21 +83,67 @@ export default function WeeHoursPage() {
   const showToast = useCallback((message: string, onUndo?: () => void) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ message, onUndo });
-    toastTimerRef.current = setTimeout(() => setToast(null), onUndo ? 5000 : 2400);
+    toastTimerRef.current = setTimeout(() => setToast(null), onUndo ? 5000 : 2800);
   }, []);
 
-  // Register Service Worker for PWA
+  // Register Service Worker + check current Push subscription
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then(() => getCurrentPushSubscribed())
+        .then((sub) => setPushSubscribed(sub))
+        .catch(() => {});
     }
   }, []);
 
-  // Live 1-second clock
+  // Phase E: Pause 1s live clock & CSS animations when app is backgrounded/hidden
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
+    let clockId: ReturnType<typeof setInterval> | null = null;
+
+    const startClock = () => {
+      if (clockId) clearInterval(clockId);
+      setNow(new Date());
+      clockId = setInterval(() => setNow(new Date()), 1000);
+    };
+
+    const stopClock = () => {
+      if (clockId) {
+        clearInterval(clockId);
+        clockId = null;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        document.documentElement.dataset.appIdle = "true";
+        stopClock();
+      } else {
+        delete document.documentElement.dataset.appIdle;
+        startClock();
+      }
+    };
+
+    handleVisibility();
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      stopClock();
+      delete document.documentElement.dataset.appIdle;
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, []);
+
+  // Pause background sky animations while modal covers screen
+  useEffect(() => {
+    if (settingsOpen || needsRolePick) {
+      document.documentElement.dataset.modalOpen = "true";
+    } else {
+      delete document.documentElement.dataset.modalOpen;
+    }
+    return () => {
+      delete document.documentElement.dataset.modalOpen;
+    };
+  }, [settingsOpen, needsRolePick]);
 
   // Hydrate settings + URL params + SWR cached snapshot
   useEffect(() => {
@@ -115,6 +174,7 @@ export default function WeeHoursPage() {
       } else {
         setSpaceCode(paramSpace);
         setRole("b");
+        setJoinRoleChoice("b");
         setPin("");
         setNeedsRolePick(true);
       }
@@ -178,7 +238,7 @@ export default function WeeHoursPage() {
   useEffect(() => {
     if (tab === "sky") return;
     return pushBackHandler("tab-return", () => {
-      setTab("sky");
+      runViewTransition(() => setTab("sky"));
       return true;
     });
   }, [tab]);
@@ -303,14 +363,11 @@ export default function WeeHoursPage() {
     snapshot?.partnerB.city.lon,
   ]);
 
-  const commitSnapshot = useCallback(
-    (next: SpaceSnapshot) => {
-      setSnapshot(next);
-      localStorage.setItem(`${LS_CACHE_PREFIX}${next.code}`, JSON.stringify(next));
-      channelRef.current?.postMessage({ code: next.code, snapshot: next });
-    },
-    []
-  );
+  const commitSnapshot = useCallback((next: SpaceSnapshot) => {
+    setSnapshot(next);
+    localStorage.setItem(`${LS_CACHE_PREFIX}${next.code}`, JSON.stringify(next));
+    channelRef.current?.postMessage({ code: next.code, snapshot: next });
+  }, []);
 
   const postAction = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
@@ -328,7 +385,7 @@ export default function WeeHoursPage() {
       if (!res.ok) {
         throw new Error(`ACTION_FAILED_${res.status}`);
       }
-      const data = (await res.json()) as { snapshot?: SpaceSnapshot };
+      const data = (await res.json()) as { snapshot?: SpaceSnapshot; pushSent?: number };
       if (data.snapshot) commitSnapshot(data.snapshot);
       return data;
     },
@@ -346,7 +403,68 @@ export default function WeeHoursPage() {
     setNeedsRolePick(false);
   };
 
-  const handleCreateSpace = async (payload: { nameA: string; nameB: string; pin: string }) => {
+  const handleConfirmJoinProfile = async () => {
+    handleChangeRole(joinRoleChoice);
+    try {
+      const schedulePayload =
+        joinRoleChoice === "a"
+          ? { wakeA: joinWakeTime, sleepA: joinSleepTime }
+          : { wakeB: joinWakeTime, sleepB: joinSleepTime };
+      await fetch("/api/space", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_profile",
+          code: spaceCode,
+          role: joinRoleChoice,
+          pin,
+          ...schedulePayload,
+        }),
+      }).then(async (r) => {
+        if (r.ok) {
+          const data = (await r.json()) as { snapshot?: SpaceSnapshot };
+          if (data.snapshot) commitSnapshot(data.snapshot);
+        }
+      });
+    } catch {
+      // ignore non-fatal
+    }
+  };
+
+  const handleTogglePush = async () => {
+    if (!spaceCode || pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (pushSubscribed) {
+        await unsubscribeSpacePush({ spaceCode, role, pin });
+        setPushSubscribed(false);
+        showToast(lang === "ko" ? "시그널 알림을 껐어요" : "Signal alerts turned off");
+      } else {
+        const res = await subscribeSpacePush({ spaceCode, role, pin, lang });
+        if (res.ok) {
+          setPushSubscribed(true);
+          triggerHaptic(14);
+          showToast(t(lang).pushSubscribedToast);
+        } else if (res.reason === "ios_install") {
+          showToast(t(lang).pushIosHint);
+        } else if (res.reason === "denied") {
+          showToast(t(lang).pushDenied);
+        } else {
+          showToast(t(lang).actionErrorToast);
+        }
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleCreateSpace = async (payload: {
+    nameA: string;
+    nameB: string;
+    pin: string;
+    wakeA: string;
+    sleepA: string;
+  }) => {
     setLoadingSpace(true);
     setGateError(null);
     try {
@@ -376,14 +494,30 @@ export default function WeeHoursPage() {
     setSpaceCode(codeInput);
     setPin(pinInput);
     setRole("b");
+    setJoinRoleChoice("b");
     localStorage.setItem(LS_ROLE_KEY, "b");
     setNeedsRolePick(true);
     await fetchSpace(codeInput, "b", pinInput, false);
   };
 
-  const handleCopyInvite = async () => {
+  const handleShareInvite = async () => {
     if (!spaceCode) return;
     const inviteUrl = `${window.location.origin}/?space=${spaceCode}`;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({
+          title: "WeeHours",
+          text:
+            lang === "ko"
+              ? `WeeHours 둘만의 공간 초대 (${spaceCode})`
+              : `Join our WeeHours space (${spaceCode})`,
+          url: inviteUrl,
+        });
+        return;
+      } catch {
+        // user cancelled or unsupported -> fall back to clipboard
+      }
+    }
     try {
       await navigator.clipboard.writeText(inviteUrl);
       showToast(t(lang).copiedLink);
@@ -402,28 +536,6 @@ export default function WeeHoursPage() {
   };
 
   // Optimistic actions
-  const handleUpdateMood = async (mood: MoodId, note: string) => {
-    if (!snapshot) return;
-    const prev = snapshot;
-    const next: SpaceSnapshot = {
-      ...snapshot,
-      partnerA:
-        role === "a"
-          ? { ...snapshot.partnerA, mood, moodNote: note, moodUpdatedAt: Date.now() }
-          : snapshot.partnerA,
-      partnerB:
-        role === "b"
-          ? { ...snapshot.partnerB, mood, moodNote: note, moodUpdatedAt: Date.now() }
-          : snapshot.partnerB,
-    };
-    commitSnapshot(next);
-    try {
-      await postAction("update_mood", { mood, note });
-    } catch {
-      commitSnapshot(prev);
-    }
-  };
-
   const handleSendSignal = async (localDate: string, tag: SignalTag) => {
     if (!snapshot) return;
     const prev = snapshot;
@@ -436,19 +548,37 @@ export default function WeeHoursPage() {
     };
     commitSnapshot({ ...snapshot, signals: [optimistic, ...snapshot.signals] });
     try {
-      await postAction("send_signal", { localDate, tag });
-      showToast(t(lang).signalSentToday);
+      const res = await postAction("send_signal", { localDate, tag });
+      showToast(res.pushSent && res.pushSent > 0 ? t(lang).pushSentNotice : t(lang).signalSentToday);
     } catch {
       commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleSetQuestionMood = async (questionId: string, mood: MoodId) => {
+    if (!snapshot || !snapshot.todayQuestion) return;
+    const prev = snapshot;
+    commitSnapshot({
+      ...snapshot,
+      todayQuestion: {
+        ...snapshot.todayQuestion,
+        myMood: mood,
+      },
+    });
+    try {
+      await postAction("set_question_mood", { questionId, mood });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
     }
   };
 
   const handleAddBucket = async (title: string, category: BucketCategory, note: string) => {
     if (!snapshot) return;
     const prev = snapshot;
-    const tempId = `bkt_opt_${Date.now()}`;
     const optimistic: BucketItemEntry = {
-      id: tempId,
+      id: `bkt_opt_${Date.now()}`,
       title,
       category,
       note,
@@ -507,7 +637,11 @@ export default function WeeHoursPage() {
     }
   };
 
-  const handleAssignMission = async (promptText: string, dateKey: string) => {
+  const handleAssignMission = async (
+    promptText: string,
+    dateKey: string,
+    promptPhotoDataUrl?: string | null
+  ) => {
     if (!snapshot) return;
     const prev = snapshot;
     const targetRole: PartnerRole = role === "a" ? "b" : "a";
@@ -517,6 +651,7 @@ export default function WeeHoursPage() {
       targetRole,
       authorRole: role,
       promptText,
+      promptPhotoDataUrl: promptPhotoDataUrl || null,
       photoDataUrl: null,
       caption: "",
       stampATime: "",
@@ -529,7 +664,7 @@ export default function WeeHoursPage() {
     commitSnapshot({ ...snapshot, missions: [optimistic, ...snapshot.missions] });
     showToast(t(lang).savedToast);
     try {
-      await postAction("assign_mission", { promptText, dateKey });
+      await postAction("assign_mission", { promptText, dateKey, promptPhotoDataUrl });
     } catch {
       commitSnapshot(prev);
       showToast(t(lang).actionErrorToast);
@@ -550,6 +685,7 @@ export default function WeeHoursPage() {
         await postAction("assign_mission", {
           promptText: removed.promptText,
           dateKey: removed.dateKey,
+          promptPhotoDataUrl: removed.promptPhotoDataUrl,
         }).catch(() => {});
       });
     }
@@ -561,7 +697,11 @@ export default function WeeHoursPage() {
     }
   };
 
-  const handleAnswerQuestion = async (questionId: string, answerText: string) => {
+  const handleAnswerQuestion = async (
+    questionId: string,
+    answerText: string,
+    mood?: MoodId | null
+  ) => {
     if (!snapshot || !snapshot.todayQuestion) return;
     const prev = snapshot;
     commitSnapshot({
@@ -570,10 +710,11 @@ export default function WeeHoursPage() {
         ...snapshot.todayQuestion,
         myAnswer: answerText,
         myAnsweredAt: Date.now(),
+        myMood: mood ?? snapshot.todayQuestion.myMood,
       },
     });
     try {
-      await postAction("answer_question", { questionId, answerText });
+      await postAction("answer_question", { questionId, answerText, mood });
     } catch {
       commitSnapshot(prev);
       showToast(t(lang).actionErrorToast);
@@ -599,7 +740,6 @@ export default function WeeHoursPage() {
     return <div className="min-h-[100dvh] bg-[#090b10]" />;
   }
 
-  // Onboarding gate if no active space
   if (!spaceCode || (!snapshot && gateError)) {
     return (
       <SpaceGate
@@ -616,7 +756,6 @@ export default function WeeHoursPage() {
 
   const text = t(lang);
 
-  // Loading or error before first snapshot arrives
   if (!snapshot) {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 px-4 text-center">
@@ -655,6 +794,12 @@ export default function WeeHoursPage() {
   );
   const todayBadgeCount = pendingMissionForMeCount + (questionNeedsMyAnswer ? 1 : 0);
 
+  const switchTab = (next: AppTab) => {
+    if (next === tab) return;
+    triggerHaptic(8);
+    runViewTransition(() => setTab(next));
+  };
+
   return (
     <div className="app-shell mx-auto flex max-w-3xl flex-col px-4 pt-3 sm:px-6">
       {/* Compact Header */}
@@ -673,24 +818,24 @@ export default function WeeHoursPage() {
           <button
             type="button"
             onClick={() => handleChangeLang(lang === "ko" ? "en" : "ko")}
-            className="min-h-[38px] rounded-full border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-white/80 hover:bg-white/[0.09]"
+            className="min-h-[40px] rounded-full border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-white/80 hover:bg-white/[0.09]"
           >
             {lang === "ko" ? "EN" : "한"}
           </button>
           <button
             type="button"
-            onClick={handleCopyInvite}
+            onClick={handleShareInvite}
             aria-label={text.shareSpace}
-            className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-white/85 hover:bg-white/[0.09]"
+            className="flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-white/85 hover:bg-white/[0.09]"
           >
-            <Copy className="h-3.5 w-3.5 text-amber-300" />
+            <Share2 className="h-3.5 w-3.5 text-amber-300" />
             <span className="hidden sm:inline">{text.shareSpace}</span>
           </button>
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label={text.settings}
-            className="flex h-[38px] w-[38px] items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]"
+            className="flex h-[40px] w-[40px] items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.09]"
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -717,7 +862,10 @@ export default function WeeHoursPage() {
             voiceDrops={snapshot.voiceDrops}
             now={now}
             lang={lang}
-            onUpdateMood={handleUpdateMood}
+            pushSubscribed={pushSubscribed}
+            pushBusy={pushBusy}
+            onTogglePush={handleTogglePush}
+            onOpenSchedule={() => setSettingsOpen(true)}
             onSendSignal={handleSendSignal}
             onAddVoiceDrop={async (payload) => {
               await postAction("add_voice_drop", payload);
@@ -744,6 +892,7 @@ export default function WeeHoursPage() {
               showToast(text.savedToast);
             }}
             onDeleteMission={handleDeleteMission}
+            onSetQuestionMood={handleSetQuestionMood}
             onAnswerQuestion={handleAnswerQuestion}
             onRefreshQuestion={async () => {
               await postAction("refresh_question");
@@ -772,7 +921,7 @@ export default function WeeHoursPage() {
         <div className="mx-auto grid max-w-md grid-cols-3 px-3 py-2">
           <button
             type="button"
-            onClick={() => setTab("sky")}
+            onClick={() => switchTab("sky")}
             className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "sky" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
@@ -783,7 +932,7 @@ export default function WeeHoursPage() {
 
           <button
             type="button"
-            onClick={() => setTab("today")}
+            onClick={() => switchTab("today")}
             className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "today" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
@@ -801,7 +950,7 @@ export default function WeeHoursPage() {
 
           <button
             type="button"
-            onClick={() => setTab("bucket")}
+            onClick={() => switchTab("bucket")}
             className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium transition ${
               tab === "bucket" ? "text-amber-300" : "text-white/50 hover:text-white/80"
             }`}
@@ -812,17 +961,28 @@ export default function WeeHoursPage() {
         </div>
       </nav>
 
-      {/* Role Picker Modal when joining via Invite Link */}
+      {/* Role + Average Wake/Sleep Schedule Picker when joining via Invite Link */}
       {needsRolePick && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#111520] p-5 text-center shadow-2xl">
-            <h2 className="text-base font-semibold text-white">{text.pickWhoYouAre}</h2>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">{text.pickWhoHint}</p>
+          <div className="w-full max-w-sm rounded-3xl border border-white/12 bg-[#111520] p-5 shadow-2xl">
+            <h2 className="text-center text-base font-semibold text-white">{text.pickWhoYouAre}</h2>
+            <p className="mt-1 text-center text-xs text-[var(--text-secondary)]">
+              {text.pickWhoHint}
+            </p>
+
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => handleChangeRole("a")}
-                className="flex min-h-[76px] flex-col items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/10 p-3 text-white hover:bg-amber-400/20"
+                onClick={() => {
+                  setJoinRoleChoice("a");
+                  setJoinWakeTime(snapshot.partnerA.wakeTime);
+                  setJoinSleepTime(snapshot.partnerA.sleepTime);
+                }}
+                className={`flex min-h-[72px] flex-col items-center justify-center rounded-2xl border p-3 text-white transition ${
+                  joinRoleChoice === "a"
+                    ? "border-amber-400 bg-amber-400/20"
+                    : "border-white/10 bg-white/[0.04]"
+                }`}
               >
                 <span className="text-sm font-bold">{snapshot.partnerA.name}</span>
                 <span className="mt-1 text-[11px] text-white/65">
@@ -831,8 +991,16 @@ export default function WeeHoursPage() {
               </button>
               <button
                 type="button"
-                onClick={() => handleChangeRole("b")}
-                className="flex min-h-[76px] flex-col items-center justify-center rounded-2xl border border-sky-400/30 bg-sky-400/10 p-3 text-white hover:bg-sky-400/20"
+                onClick={() => {
+                  setJoinRoleChoice("b");
+                  setJoinWakeTime(snapshot.partnerB.wakeTime);
+                  setJoinSleepTime(snapshot.partnerB.sleepTime);
+                }}
+                className={`flex min-h-[72px] flex-col items-center justify-center rounded-2xl border p-3 text-white transition ${
+                  joinRoleChoice === "b"
+                    ? "border-sky-400 bg-sky-400/20"
+                    : "border-white/10 bg-white/[0.04]"
+                }`}
               >
                 <span className="text-sm font-bold">{snapshot.partnerB.name}</span>
                 <span className="mt-1 text-[11px] text-white/65">
@@ -840,6 +1008,41 @@ export default function WeeHoursPage() {
                 </span>
               </button>
             </div>
+
+            <div className="mt-4 rounded-2xl border border-white/8 bg-black/25 p-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
+                <Clock className="h-3.5 w-3.5 text-amber-300" />
+                <span>{text.scheduleTitle}</span>
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-white/55">
+                  {text.wakeTimeLabel}
+                  <input
+                    type="time"
+                    value={joinWakeTime}
+                    onChange={(e) => setJoinWakeTime(e.target.value)}
+                    className="tabular-nums mt-1 min-h-[42px] w-full rounded-xl border border-white/10 bg-black/40 px-2.5 text-sm text-white"
+                  />
+                </label>
+                <label className="block text-[11px] text-white/55">
+                  {text.sleepTimeLabel}
+                  <input
+                    type="time"
+                    value={joinSleepTime}
+                    onChange={(e) => setJoinSleepTime(e.target.value)}
+                    className="tabular-nums mt-1 min-h-[42px] w-full rounded-xl border border-white/10 bg-black/40 px-2.5 text-sm text-white"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleConfirmJoinProfile}
+              className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-amber-400 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 active:scale-[0.98]"
+            >
+              {text.joinBtn}
+            </button>
           </div>
         </div>
       )}
@@ -852,6 +1055,9 @@ export default function WeeHoursPage() {
         lang={lang}
         partnerA={snapshot.partnerA}
         partnerB={snapshot.partnerB}
+        pushSubscribed={pushSubscribed}
+        pushBusy={pushBusy}
+        onTogglePush={handleTogglePush}
         onClose={() => setSettingsOpen(false)}
         onChangeRole={handleChangeRole}
         onChangeLang={handleChangeLang}
@@ -859,13 +1065,13 @@ export default function WeeHoursPage() {
           await postAction("update_profile", payload);
           showToast(text.savedToast);
         }}
-        onCopyInvite={handleCopyInvite}
+        onCopyInvite={handleShareInvite}
         onLeaveSpace={handleLeaveSpace}
       />
 
       {/* Undo / Status Toast */}
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
+        <div className="fixed bottom-24 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
           <span>{toast.message}</span>
           {toast.onUndo && (
             <button
@@ -875,7 +1081,7 @@ export default function WeeHoursPage() {
                 setToast(null);
                 fn?.();
               }}
-              className="font-semibold text-amber-300 hover:text-amber-200"
+              className="shrink-0 font-semibold text-amber-300 hover:text-amber-200"
             >
               {text.undo}
             </button>

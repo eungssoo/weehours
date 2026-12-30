@@ -10,7 +10,6 @@ export interface CityTimeInfo {
   dayLabel: string; // e.g., Wed 30 Dec
   hourFloat: number; // 0..24
   phase: SkyPhase;
-  isAwakeLikely: boolean;
   offsetMinutes: number;
 }
 
@@ -21,6 +20,36 @@ export interface OverlapStatus {
   minutesUntilChange: number;
   changeMyLocalTime: string; // HH:MM in viewer's timezone
   diffHours: number;
+}
+
+export function parseClockToHourFloat(clock: string, fallbackHour: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((clock || "").trim());
+  if (!m) return fallbackHour;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallbackHour;
+  return h + min / 60;
+}
+
+export function sanitizeClock(clock: string, fallback: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((clock || "").trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
+export function isAwakeAt(hourFloat: number, wakeStr: string, sleepStr: string): boolean {
+  const wake = parseClockToHourFloat(wakeStr, 7.5);
+  const sleep = parseClockToHourFloat(sleepStr, 23.5);
+  if (wake === sleep) return true;
+  if (wake < sleep) {
+    // Typical schedule, e.g. 07:30 -> 23:30
+    return hourFloat >= wake && hourFloat < sleep;
+  }
+  // Night-owl schedule crossing midnight, e.g. 09:00 -> 01:30
+  return hourFloat >= wake || hourFloat < sleep;
 }
 
 function getTzParts(date: Date, timeZone: string) {
@@ -99,7 +128,6 @@ export function getCityTimeInfo(date: Date, timeZone: string, lang: AppLang): Ci
     dayLabel,
     hourFloat,
     phase: getSkyPhase(hourFloat),
-    isAwakeLikely: hourFloat >= 7.0 && hourFloat <= 23.5,
     offsetMinutes: getCityOffsetMinutes(date, timeZone),
   };
 }
@@ -164,23 +192,34 @@ export function formatDurationShort(totalMinutes: number, lang: AppLang): string
   return `${m}m`;
 }
 
-export function computeOverlapStatus(now: Date, myTz: string, partnerTz: string): OverlapStatus {
+export function computeOverlapStatus(
+  now: Date,
+  myTz: string,
+  myWake: string,
+  mySleep: string,
+  partnerTz: string,
+  partnerWake: string,
+  partnerSleep: string
+): OverlapStatus {
   const infoA = getCityTimeInfo(now, myTz, "en");
   const infoB = getCityTimeInfo(now, partnerTz, "en");
   const diffHours = Math.round(((infoA.offsetMinutes - infoB.offsetMinutes) / 60) * 2) / 2;
-  const inOverlap = infoA.isAwakeLikely && infoB.isAwakeLikely;
 
-  // Step every 5 minutes to find exact start/end time of the awake window in viewer's local clock
+  const myAwake = isAwakeAt(infoA.hourFloat, myWake, mySleep);
+  const partnerAwake = isAwakeAt(infoB.hourFloat, partnerWake, partnerSleep);
+  const inOverlap = myAwake && partnerAwake;
+
   for (let step = 5; step <= 24 * 60; step += 5) {
     const probe = new Date(now.getTime() + step * 60_000);
     const a = getCityTimeInfo(probe, myTz, "en");
     const b = getCityTimeInfo(probe, partnerTz, "en");
-    const probeOverlap = a.isAwakeLikely && b.isAwakeLikely;
+    const probeOverlap =
+      isAwakeAt(a.hourFloat, myWake, mySleep) && isAwakeAt(b.hourFloat, partnerWake, partnerSleep);
     if (probeOverlap !== inOverlap) {
       return {
         inOverlap,
-        myAwake: infoA.isAwakeLikely,
-        partnerAwake: infoB.isAwakeLikely,
+        myAwake,
+        partnerAwake,
         minutesUntilChange: step,
         changeMyLocalTime: a.timeText,
         diffHours,
@@ -190,8 +229,8 @@ export function computeOverlapStatus(now: Date, myTz: string, partnerTz: string)
 
   return {
     inOverlap,
-    myAwake: infoA.isAwakeLikely,
-    partnerAwake: infoB.isAwakeLikely,
+    myAwake,
+    partnerAwake,
     minutesUntilChange: 0,
     changeMyLocalTime: "",
     diffHours,

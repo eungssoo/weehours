@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Dices,
+  ImagePlus,
   Lock,
   RefreshCw,
   Send,
@@ -16,16 +17,19 @@ import {
 } from "lucide-react";
 import { MISSION_IDEAS } from "@/data/presets";
 import { pushBackHandler } from "@/lib/backStack";
-import { t } from "@/lib/i18n";
+import { playSoftChime, triggerHaptic } from "@/lib/chime";
+import { MOOD_LABELS, t } from "@/lib/i18n";
 import { compressImageToDataUrl } from "@/lib/mediaUtils";
 import { formatWeatherSummary, getCityTimeInfo } from "@/lib/skyUtils";
 import type {
   AppLang,
   DailyQuestionEntry,
   MissionEntry,
+  MoodId,
   PartnerProfile,
   WeatherSnapshot,
 } from "@/types/weehours";
+import { ALL_MOODS, MoodSticker } from "./MoodStickers";
 
 export function TodayTab({
   me,
@@ -40,6 +44,7 @@ export function TodayTab({
   onAssignMission,
   onCompleteMission,
   onDeleteMission,
+  onSetQuestionMood,
   onAnswerQuestion,
   onRefreshQuestion,
 }: {
@@ -52,7 +57,11 @@ export function TodayTab({
   pastQuestions: DailyQuestionEntry[];
   now: Date;
   lang: AppLang;
-  onAssignMission: (promptText: string, dateKey: string) => Promise<void>;
+  onAssignMission: (
+    promptText: string,
+    dateKey: string,
+    promptPhotoDataUrl?: string | null
+  ) => Promise<void>;
   onCompleteMission: (
     missionId: string,
     payload: {
@@ -65,7 +74,8 @@ export function TodayTab({
     }
   ) => Promise<void>;
   onDeleteMission: (missionId: string) => Promise<void>;
-  onAnswerQuestion: (questionId: string, answerText: string) => Promise<void>;
+  onSetQuestionMood: (questionId: string, mood: MoodId) => Promise<void>;
+  onAnswerQuestion: (questionId: string, answerText: string, mood?: MoodId | null) => Promise<void>;
   onRefreshQuestion: () => Promise<void>;
 }) {
   const text = t(lang);
@@ -74,16 +84,33 @@ export function TodayTab({
 
   // Mission state
   const [missionDraft, setMissionDraft] = useState("");
+  const [promptPhotoDraft, setPromptPhotoDraft] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
   const [activeCompleteId, setActiveCompleteId] = useState<string | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [photoCaption, setPhotoCaption] = useState("");
   const [uploading, setUploading] = useState(false);
   const [lightboxMission, setLightboxMission] = useState<MissionEntry | null>(null);
+  const [lightboxDragY, setLightboxDragY] = useState(0);
+  const dragStartRef = useRef<{ y: number; ts: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Question state
+  const [answerDraft, setAnswerDraft] = useState("");
+  const [draftMood, setDraftMood] = useState<MoodId | null>(todayQuestion?.myMood || null);
+  const [submittingAnswer, setSubmittingAnswer] = useState(false);
+  const [refreshingQ, setRefreshingQ] = useState(false);
+  const [showPastQ, setShowPastQ] = useState(false);
+  const [showBothLangs, setShowBothLangs] = useState(false);
+
+  useEffect(() => {
+    setDraftMood(todayQuestion?.myMood || null);
+  }, [todayQuestion?.id, todayQuestion?.myMood]);
 
   useEffect(() => {
     if (!lightboxMission) return;
+    document.documentElement.dataset.modalOpen = "true";
     const remove = pushBackHandler("polaroid-lightbox", () => {
       setLightboxMission(null);
       return true;
@@ -93,17 +120,11 @@ export function TodayTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      delete document.documentElement.dataset.modalOpen;
       remove();
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [lightboxMission]);
-
-  // Question state
-  const [answerDraft, setAnswerDraft] = useState("");
-  const [submittingAnswer, setSubmittingAnswer] = useState(false);
-  const [refreshingQ, setRefreshingQ] = useState(false);
-  const [showPastQ, setShowPastQ] = useState(false);
-  const [showBothLangs, setShowBothLangs] = useState(false);
 
   const pendingForMe = missions.filter((m) => m.targetRole === me.role && !m.completedAt);
   const pendingForPartner = missions.filter((m) => m.targetRole === partner.role && !m.completedAt);
@@ -112,6 +133,19 @@ export function TodayTab({
   const handleRollIdea = () => {
     const pick = MISSION_IDEAS[Math.floor(Math.random() * MISSION_IDEAS.length)];
     setMissionDraft(pick[lang]);
+    triggerHaptic(8);
+  };
+
+  const handlePromptPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPromptPhotoDraft(compressed);
+    } catch {
+      // ignore invalid file
+    }
+    e.target.value = "";
   };
 
   const handleAssignSubmit = async (e: React.FormEvent) => {
@@ -119,8 +153,10 @@ export function TodayTab({
     if (!missionDraft.trim() || assigning) return;
     setAssigning(true);
     try {
-      await onAssignMission(missionDraft.trim(), partnerTime.dateKey);
+      await onAssignMission(missionDraft.trim(), partnerTime.dateKey, promptPhotoDraft);
+      triggerHaptic(12);
       setMissionDraft("");
+      setPromptPhotoDraft(null);
     } finally {
       setAssigning(false);
     }
@@ -157,6 +193,7 @@ export function TodayTab({
         stampBTime: `${bProfile.city.name.split(",")[0]} ${bTime.timeText}`,
         stampBWeather: formatWeatherSummary(bWeather, "en"),
       });
+      triggerHaptic([12, 30, 16]);
       setPreviewPhoto(null);
       setPhotoCaption("");
       setActiveCompleteId(null);
@@ -165,12 +202,26 @@ export function TodayTab({
     }
   };
 
+  const handlePickTodaySticker = async (mood: MoodId) => {
+    if (!todayQuestion || !todayQuestion.editableToday) return;
+    setDraftMood(mood);
+    triggerHaptic(10);
+    await onSetQuestionMood(todayQuestion.id, mood);
+  };
+
   const handleSubmitAnswer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!todayQuestion || !answerDraft.trim() || submittingAnswer) return;
     setSubmittingAnswer(true);
     try {
-      await onAnswerQuestion(todayQuestion.id, answerDraft.trim());
+      const willUnlock = todayQuestion.partnerAnswered;
+      await onAnswerQuestion(todayQuestion.id, answerDraft.trim(), draftMood);
+      if (willUnlock) {
+        triggerHaptic([14, 36, 20]);
+        playSoftChime("unlock");
+      } else {
+        triggerHaptic(12);
+      }
       setAnswerDraft("");
     } finally {
       setSubmittingAnswer(false);
@@ -192,7 +243,7 @@ export function TodayTab({
 
   return (
     <div className="space-y-5">
-      {/* 1. AI Daily Question (Simultaneous Reveal) */}
+      {/* 1. AI Daily Question + Same-Day Mood Sticker */}
       <section className="surface-card overflow-hidden rounded-3xl p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -243,6 +294,42 @@ export function TodayTab({
               )}
             </div>
 
+            {/* Same-day Mood Sticker attachment right inside Today's Question */}
+            <div className="mt-3 rounded-2xl border border-white/8 bg-black/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-white/70">
+                  {todayQuestion.editableToday ? text.questionMoodPick : text.questionMoodLocked}
+                </p>
+                {draftMood && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100">
+                    {MOOD_LABELS[draftMood][lang]}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+                {ALL_MOODS.map((m) => {
+                  const active = draftMood === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      disabled={!todayQuestion.editableToday}
+                      onClick={() => handlePickTodaySticker(m)}
+                      className={`flex min-h-[60px] min-w-[60px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-1.5 transition active:scale-95 disabled:opacity-50 ${
+                        active
+                          ? "border-amber-400/70 bg-amber-400/18 text-amber-100"
+                          : "border-white/8 bg-white/[0.03] text-white/65 hover:bg-white/[0.08]"
+                      }`}
+                    >
+                      <MoodSticker mood={m} size={32} />
+                      <span className="text-[10px] font-medium">{MOOD_LABELS[m][lang]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {todayQuestion.unlocked ? (
               <div className="mt-3 space-y-2.5">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-medium text-emerald-200">
@@ -251,14 +338,30 @@ export function TodayTab({
                 </div>
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
-                    <p className="text-[11px] font-semibold text-amber-200">{me.name}</p>
-                    <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-white/95">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-amber-200">{me.name}</p>
+                      {todayQuestion.myMood && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[10px] text-white/85">
+                          <MoodSticker mood={todayQuestion.myMood} size={20} />
+                          {MOOD_LABELS[todayQuestion.myMood][lang]}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-white/95">
                       {todayQuestion.myAnswer}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-sky-400/20 bg-sky-400/[0.07] p-3.5">
-                    <p className="text-[11px] font-semibold text-sky-200">{partner.name}</p>
-                    <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-white/95">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-sky-200">{partner.name}</p>
+                      {todayQuestion.partnerMood && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[10px] text-white/85">
+                          <MoodSticker mood={todayQuestion.partnerMood} size={20} />
+                          {MOOD_LABELS[todayQuestion.partnerMood][lang]}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-white/95">
                       {todayQuestion.partnerAnswer}
                     </p>
                   </div>
@@ -267,8 +370,16 @@ export function TodayTab({
             ) : todayQuestion.myAnswer ? (
               <div className="mt-3 space-y-2.5">
                 <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
-                  <p className="text-[11px] font-semibold text-amber-200">{me.name}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-white/90">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-amber-200">{me.name}</p>
+                    {todayQuestion.myMood && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[10px] text-white/85">
+                        <MoodSticker mood={todayQuestion.myMood} size={20} />
+                        {MOOD_LABELS[todayQuestion.myMood][lang]}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm text-white/90">
                     {todayQuestion.myAnswer}
                   </p>
                 </div>
@@ -308,13 +419,13 @@ export function TodayTab({
           </div>
         ) : null}
 
-        {/* Past Q&As toggle */}
+        {/* Past Q&As toggle (read-only preserved stickers!) */}
         {pastQuestions.length > 0 && (
           <div className="mt-4 border-t border-white/8 pt-3">
             <button
               type="button"
               onClick={() => setShowPastQ((v) => !v)}
-              className="flex w-full items-center justify-between text-xs font-medium text-white/65 hover:text-white"
+              className="flex min-h-[38px] w-full items-center justify-between text-xs font-medium text-white/65 hover:text-white"
             >
               <span>
                 {text.questionPastTitle} ({pastQuestions.length})
@@ -331,14 +442,20 @@ export function TodayTab({
                     </p>
                     {pq.unlocked ? (
                       <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                        <p className="rounded-xl bg-white/[0.04] p-2 text-white/80">
-                          <span className="font-semibold text-amber-200">{me.name}: </span>
-                          {pq.myAnswer}
-                        </p>
-                        <p className="rounded-xl bg-sky-400/[0.06] p-2 text-white/80">
-                          <span className="font-semibold text-sky-200">{partner.name}: </span>
-                          {pq.partnerAnswer}
-                        </p>
+                        <div className="rounded-xl bg-white/[0.04] p-2.5 text-white/85">
+                          <div className="mb-1 flex items-center justify-between">
+                            <span className="font-semibold text-amber-200">{me.name}</span>
+                            {pq.myMood && <MoodSticker mood={pq.myMood} size={20} />}
+                          </div>
+                          <p>{pq.myAnswer}</p>
+                        </div>
+                        <div className="rounded-xl bg-sky-400/[0.06] p-2.5 text-white/85">
+                          <div className="mb-1 flex items-center justify-between">
+                            <span className="font-semibold text-sky-200">{partner.name}</span>
+                            {pq.partnerMood && <MoodSticker mood={pq.partnerMood} size={20} />}
+                          </div>
+                          <p>{pq.partnerAnswer}</p>
+                        </div>
                       </div>
                     ) : (
                       <p className="mt-1.5 text-[11px] text-white/45">
@@ -353,7 +470,7 @@ export function TodayTab({
         )}
       </section>
 
-      {/* 2. Daily Morning Missions */}
+      {/* 2. Daily Morning Missions (supports image upload on BOTH assign and complete!) */}
       <section className="space-y-3">
         <h2 className="px-1 text-sm font-semibold text-white">{text.missionSectionTitle}</h2>
 
@@ -387,6 +504,16 @@ export function TodayTab({
                           : `${text.missionFromPrefix} ${partner.name}`}
                       </p>
 
+                      {m.promptPhotoDataUrl && (
+                        <div className="mt-2.5 overflow-hidden rounded-xl border border-white/12 bg-black/30">
+                          <img
+                            src={m.promptPhotoDataUrl}
+                            alt={m.promptText}
+                            className="aspect-[16/10] w-full object-cover"
+                          />
+                        </div>
+                      )}
+
                       {!isCompleting ? (
                         <button
                           type="button"
@@ -410,12 +537,19 @@ export function TodayTab({
                             className="hidden"
                           />
                           {previewPhoto ? (
-                            <div className="overflow-hidden rounded-xl border border-white/15 bg-black">
+                            <div className="relative overflow-hidden rounded-xl border border-white/15 bg-black">
                               <img
                                 src={previewPhoto}
                                 alt="Preview"
                                 className="aspect-[4/3] w-full object-cover"
                               />
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="absolute bottom-2 right-2 rounded-full bg-black/70 px-3 py-1 text-[11px] font-medium text-white"
+                              >
+                                {lang === "ko" ? "사진 바꾸기" : "Change"}
+                              </button>
                             </div>
                           ) : (
                             <button
@@ -434,7 +568,7 @@ export function TodayTab({
                             value={photoCaption}
                             onChange={(e) => setPhotoCaption(e.target.value)}
                             placeholder={text.missionCaptionPlaceholder}
-                            className="min-h-[42px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white placeholder:text-white/35 focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white placeholder:text-white/35 focus:outline-none"
                           />
 
                           <div className="flex gap-2">
@@ -444,7 +578,7 @@ export function TodayTab({
                                 setActiveCompleteId(null);
                                 setPreviewPhoto(null);
                               }}
-                              className="min-h-[42px] rounded-xl border border-white/12 px-3 text-xs text-white/75"
+                              className="min-h-[44px] rounded-xl border border-white/12 px-3.5 text-xs text-white/75"
                             >
                               {text.close}
                             </button>
@@ -452,7 +586,7 @@ export function TodayTab({
                               type="button"
                               disabled={!previewPhoto || uploading}
                               onClick={() => handleSubmitProof(m.id)}
-                              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 text-xs font-semibold text-zinc-950 disabled:opacity-45"
+                              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 text-xs font-semibold text-zinc-950 disabled:opacity-45"
                             >
                               <CheckCircle2 className="h-4 w-4" />
                               <span>{text.missionSubmitProof}</span>
@@ -467,7 +601,7 @@ export function TodayTab({
             )}
           </div>
 
-          {/* Assign mission for partner */}
+          {/* Assign mission for partner (with optional reference photo!) */}
           <div className="surface-card rounded-3xl p-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-sky-200">
@@ -478,7 +612,7 @@ export function TodayTab({
               <button
                 type="button"
                 onClick={handleRollIdea}
-                className="flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-white/12"
+                className="flex min-h-[36px] items-center gap-1 rounded-full bg-white/8 px-3 text-[11px] font-medium text-sky-200 hover:bg-white/12"
               >
                 <Dices className="h-3.5 w-3.5" />
                 <span>{text.missionSuggest}</span>
@@ -494,6 +628,44 @@ export function TodayTab({
                 placeholder={text.missionInputPlaceholder}
                 className="min-h-[44px] w-full rounded-2xl border border-white/10 bg-black/30 px-3.5 text-sm text-white placeholder:text-white/35 focus:border-sky-400/60 focus:outline-none"
               />
+
+              <input
+                ref={promptPhotoInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePromptPhotoChange}
+                className="hidden"
+              />
+
+              {promptPhotoDraft ? (
+                <div className="flex items-center gap-2.5 rounded-2xl border border-sky-400/25 bg-sky-400/[0.08] p-2">
+                  <img
+                    src={promptPhotoDraft}
+                    alt="Attached"
+                    className="h-12 w-16 rounded-lg object-cover"
+                  />
+                  <span className="flex-1 text-xs text-sky-100">
+                    {text.missionPromptPhotoAttached}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPromptPhotoDraft(null)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white/75"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => promptPhotoInputRef.current?.click()}
+                  className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-white/15 bg-black/15 px-3 text-xs font-medium text-white/65 hover:border-sky-400/40 hover:text-sky-100"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{text.missionAttachPromptPhoto}</span>
+                </button>
+              )}
+
               <button
                 type="submit"
                 disabled={!missionDraft.trim() || assigning}
@@ -519,7 +691,7 @@ export function TodayTab({
                       type="button"
                       onClick={() => onDeleteMission(m.id)}
                       aria-label={text.delete}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/40 hover:bg-white/10 hover:text-rose-300"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/40 hover:bg-white/10 hover:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -559,7 +731,10 @@ export function TodayTab({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setLightboxMission(m)}
+                  onClick={() => {
+                    setLightboxDragY(0);
+                    setLightboxMission(m);
+                  }}
                   className="group overflow-hidden rounded-2xl border border-white/12 bg-[#f5f3ee] p-2 pb-3 text-left text-zinc-900 shadow-lg transition hover:-translate-y-0.5 active:scale-[0.98]"
                 >
                   <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-zinc-200">
@@ -567,6 +742,7 @@ export function TodayTab({
                       <img
                         src={m.photoDataUrl}
                         alt={m.promptText}
+                        loading="lazy"
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
                     )}
@@ -589,16 +765,40 @@ export function TodayTab({
         )}
       </section>
 
-      {/* Polaroid Lightbox Modal */}
+      {/* Polaroid Lightbox Modal with velocity-based swipe-down dismiss */}
       {lightboxMission && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
           onClick={() => setLightboxMission(null)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-3xl bg-[#f7f5f0] p-3.5 pb-5 text-zinc-900 shadow-2xl"
+            className="w-full max-w-md overflow-hidden rounded-3xl bg-[#f7f5f0] p-3.5 pb-5 text-zinc-900 shadow-2xl transition-transform"
+            style={{
+              transform: `translate3d(0, ${lightboxDragY}px, 0)`,
+              opacity: Math.max(0.4, 1 - lightboxDragY / 280),
+            }}
             onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => {
+              dragStartRef.current = { y: e.touches[0].clientY, ts: Date.now() };
+            }}
+            onTouchMove={(e) => {
+              if (!dragStartRef.current) return;
+              const dy = e.touches[0].clientY - dragStartRef.current.y;
+              if (dy > 0) setLightboxDragY(dy);
+            }}
+            onTouchEnd={() => {
+              if (!dragStartRef.current) return;
+              const dt = Math.max(1, Date.now() - dragStartRef.current.ts);
+              const velocity = lightboxDragY / dt;
+              if (lightboxDragY > 95 || velocity > 0.55) {
+                triggerHaptic(10);
+                setLightboxMission(null);
+              }
+              setLightboxDragY(0);
+              dragStartRef.current = null;
+            }}
           >
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-zinc-300" />
             <div className="mb-2 flex items-center justify-between">
               <span className="tabular-nums text-xs font-semibold text-zinc-500">
                 {lightboxMission.dateKey}
@@ -606,7 +806,8 @@ export function TodayTab({
               <button
                 type="button"
                 onClick={() => setLightboxMission(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/10 text-zinc-700"
+                aria-label={text.close}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/10 text-zinc-700"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -618,9 +819,7 @@ export function TodayTab({
                 className="aspect-[4/3] w-full rounded-xl object-cover"
               />
             )}
-            <p className="mt-3 text-xs font-medium text-zinc-500">
-              {lightboxMission.promptText}
-            </p>
+            <p className="mt-3 text-xs font-medium text-zinc-500">{lightboxMission.promptText}</p>
             {lightboxMission.caption && (
               <p className="mt-1 text-base font-semibold text-zinc-900">
                 “{lightboxMission.caption}”

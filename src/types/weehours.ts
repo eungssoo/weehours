@@ -29,6 +29,8 @@ export interface PartnerProfile {
   role: PartnerRole;
   name: string;
   city: CityConfig;
+  wakeTime: string; // HH:MM (24h, e.g. "07:30")
+  sleepTime: string; // HH:MM (24h, e.g. "23:30" or "01:00")
   mood: MoodId;
   moodNote: string;
   moodUpdatedAt: number;
@@ -59,6 +61,7 @@ export interface MissionEntry {
   targetRole: PartnerRole;
   authorRole: PartnerRole;
   promptText: string;
+  promptPhotoDataUrl: string | null;
   photoDataUrl: string | null;
   caption: string;
   stampATime: string;
@@ -76,6 +79,9 @@ export interface DailyQuestionEntry {
   questionKo: string;
   questionEn: string;
   source: "ai" | "curated";
+  myMood: MoodId | null;
+  partnerMood: MoodId | null; // null until unlocked
+  editableToday: boolean;
   myAnswer: string | null;
   myAnsweredAt: number | null;
   partnerAnswered: boolean;

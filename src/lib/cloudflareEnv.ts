@@ -15,6 +15,8 @@ export interface D1DatabaseLike {
 export interface WeeHoursCloudflareEnv {
   WEEHOURS_DB?: D1DatabaseLike;
   GEMINI_API_KEY?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
   ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
 }
 
@@ -28,9 +30,13 @@ export function getCloudflareEnv(): WeeHoursCloudflareEnv {
   return envStorage.getStore() || {};
 }
 
+export function getEnvSecret(key: "GEMINI_API_KEY" | "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KEY"): string {
+  const cfVal = getCloudflareEnv()[key];
+  if (cfVal && cfVal.trim()) return cfVal.trim();
+  const procVal = typeof process !== "undefined" ? process.env?.[key] : undefined;
+  return procVal ? procVal.trim() : "";
+}
+
 export function getGeminiApiKey(): string {
-  const cfKey = getCloudflareEnv().GEMINI_API_KEY;
-  if (cfKey && cfKey.trim()) return cfKey.trim();
-  const procKey = typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : undefined;
-  return procKey ? procKey.trim() : "";
+  return getEnvSecret("GEMINI_API_KEY");
 }

@@ -1,4 +1,7 @@
 import { DEFAULT_CITY_A, DEFAULT_CITY_B, STARTER_BUCKET_ITEMS } from "@/data/presets";
+import { SIGNAL_LABELS } from "@/lib/i18n";
+import { sanitizeClock } from "@/lib/skyUtils";
+import { sendPushToPartner } from "@/lib/webPushServer";
 import type {
   BucketCategory,
   BucketItemEntry,
@@ -28,6 +31,10 @@ interface RawSpaceRow {
   partner_b_lat: number;
   partner_b_lon: number;
   partner_b_tz: string;
+  partner_a_wake?: string;
+  partner_a_sleep?: string;
+  partner_b_wake?: string;
+  partner_b_sleep?: string;
   partner_a_mood: string;
   partner_a_mood_note: string;
   partner_a_mood_updated_at: number;
@@ -66,6 +73,7 @@ interface RawMissionRow {
   target_role: PartnerRole;
   author_role: PartnerRole;
   prompt_text: string;
+  prompt_photo_data_url?: string | null;
   photo_data_url: string | null;
   caption: string;
   stamp_a_time: string;
@@ -84,6 +92,8 @@ interface RawQuestionRow {
   question_ko: string;
   question_en: string;
   source: "ai" | "curated";
+  mood_a?: string | null;
+  mood_b?: string | null;
   answer_a: string | null;
   answered_a_at: number | null;
   answer_b: string | null;
@@ -162,81 +172,34 @@ async function ensureD1Schema(db: D1DatabaseLike): Promise<void> {
         partner_b_lat REAL NOT NULL DEFAULT 55.7897,
         partner_b_lon REAL NOT NULL DEFAULT -3.9912,
         partner_b_tz TEXT NOT NULL DEFAULT 'Europe/London',
+        partner_a_wake TEXT NOT NULL DEFAULT '07:30',
+        partner_a_sleep TEXT NOT NULL DEFAULT '23:30',
+        partner_b_wake TEXT NOT NULL DEFAULT '07:30',
+        partner_b_sleep TEXT NOT NULL DEFAULT '23:30',
         partner_a_mood TEXT NOT NULL DEFAULT 'cozy',
         partner_a_mood_note TEXT NOT NULL DEFAULT '',
         partner_a_mood_updated_at INTEGER NOT NULL DEFAULT 0,
-        partner_b_mood TEXT NOT NULL DEFAULT 'starry',
+        partner_b_mood TEXT NOT NULL DEFAULT 'sunny',
         partner_b_mood_note TEXT NOT NULL DEFAULT '',
         partner_b_mood_updated_at INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS signals (
+      db.prepare(`CREATE TABLE IF NOT EXISTS push_subscriptions (
         id TEXT PRIMARY KEY,
         space_code TEXT NOT NULL,
-        sender_role TEXT NOT NULL,
-        local_date TEXT NOT NULL,
-        tag TEXT NOT NULL DEFAULT 'thinking',
-        created_at INTEGER NOT NULL,
-        UNIQUE(space_code, sender_role, local_date)
-      )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS voice_drops (
-        id TEXT PRIMARY KEY,
-        space_code TEXT NOT NULL,
-        sender_role TEXT NOT NULL,
-        audio_data_url TEXT NOT NULL,
-        duration_ms INTEGER NOT NULL DEFAULT 0,
-        caption TEXT NOT NULL DEFAULT '',
-        sender_local_time TEXT NOT NULL DEFAULT '',
-        partner_local_time TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL
-      )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS missions (
-        id TEXT PRIMARY KEY,
-        space_code TEXT NOT NULL,
-        date_key TEXT NOT NULL,
-        target_role TEXT NOT NULL,
-        author_role TEXT NOT NULL,
-        prompt_text TEXT NOT NULL,
-        photo_data_url TEXT,
-        caption TEXT NOT NULL DEFAULT '',
-        stamp_a_time TEXT NOT NULL DEFAULT '',
-        stamp_a_weather TEXT NOT NULL DEFAULT '',
-        stamp_b_time TEXT NOT NULL DEFAULT '',
-        stamp_b_weather TEXT NOT NULL DEFAULT '',
-        completed_at INTEGER,
-        created_at INTEGER NOT NULL
-      )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS daily_questions (
-        id TEXT PRIMARY KEY,
-        space_code TEXT NOT NULL,
-        date_key TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'daily',
-        question_ko TEXT NOT NULL,
-        question_en TEXT NOT NULL,
-        source TEXT NOT NULL DEFAULT 'curated',
-        answer_a TEXT,
-        answered_a_at INTEGER,
-        answer_b TEXT,
-        answered_b_at INTEGER,
-        created_at INTEGER NOT NULL,
-        UNIQUE(space_code, date_key)
-      )`),
-      db.prepare(`CREATE TABLE IF NOT EXISTS bucket_items (
-        id TEXT PRIMARY KEY,
-        space_code TEXT NOT NULL,
-        title TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'places',
-        note TEXT NOT NULL DEFAULT '',
-        added_by TEXT NOT NULL DEFAULT 'a',
-        done INTEGER NOT NULL DEFAULT 0,
-        done_at INTEGER,
-        created_at INTEGER NOT NULL
+        role TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        lang TEXT NOT NULL DEFAULT 'ko',
+        updated_at INTEGER NOT NULL,
+        UNIQUE(space_code, role, endpoint)
       )`),
     ]);
     schemaInitialized = true;
   } catch {
-    // Migrations may already exist
+    // Migrations already applied
   }
 }
 
@@ -267,7 +230,7 @@ async function writeLocalDb(db: LocalDbFile): Promise<void> {
     const file = path.join(process.cwd(), ".weehours-local-db.json");
     fs.writeFileSync(file, JSON.stringify(db, null, 2), "utf8");
   } catch {
-    // ignore in read-only edge runtimes
+    // ignore
   }
 }
 
@@ -305,12 +268,20 @@ export function todayUtcDateKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function asValidMood(raw?: string | null): MoodId | null {
+  if (!raw) return null;
+  return VALID_MOODS.has(raw as MoodId) ? (raw as MoodId) : null;
+}
+
 function mapQuestionForViewer(row: RawQuestionRow, viewerRole: PartnerRole): DailyQuestionEntry {
   const myAnswer = viewerRole === "a" ? row.answer_a : row.answer_b;
   const myAnsweredAt = viewerRole === "a" ? row.answered_a_at : row.answered_b_at;
   const partnerRaw = viewerRole === "a" ? row.answer_b : row.answer_a;
   const partnerAnsweredAt = viewerRole === "a" ? row.answered_b_at : row.answered_a_at;
+  const myMood = asValidMood(viewerRole === "a" ? row.mood_a : row.mood_b);
+  const partnerMoodRaw = asValidMood(viewerRole === "a" ? row.mood_b : row.mood_a);
   const unlocked = Boolean(row.answer_a && row.answer_b);
+  const editableToday = row.date_key === todayUtcDateKey();
 
   return {
     id: row.id,
@@ -319,6 +290,9 @@ function mapQuestionForViewer(row: RawQuestionRow, viewerRole: PartnerRole): Dai
     questionKo: row.question_ko,
     questionEn: row.question_en,
     source: row.source === "ai" ? "ai" : "curated",
+    myMood,
+    partnerMood: unlocked ? partnerMoodRaw : null,
+    editableToday,
     myAnswer: myAnswer ?? null,
     myAnsweredAt: myAnsweredAt ?? null,
     partnerAnswered: Boolean(partnerRaw),
@@ -335,6 +309,10 @@ export async function createSpace(params: {
   pin?: string;
   cityA?: CityConfig;
   cityB?: CityConfig;
+  wakeA?: string;
+  sleepA?: string;
+  wakeB?: string;
+  sleepB?: string;
 }): Promise<{ code: string; snapshot: SpaceSnapshot }> {
   const now = Date.now();
   const code = generateSpaceCode();
@@ -343,6 +321,10 @@ export async function createSpace(params: {
   const cityB = params.cityB || DEFAULT_CITY_B;
   const nameA = (params.nameA || "Me").trim().slice(0, 24) || "Me";
   const nameB = (params.nameB || "Her").trim().slice(0, 24) || "Her";
+  const wakeA = sanitizeClock(params.wakeA || "", "07:30");
+  const sleepA = sanitizeClock(params.sleepA || "", "23:30");
+  const wakeB = sanitizeClock(params.wakeB || "", "07:30");
+  const sleepB = sanitizeClock(params.sleepB || "", "23:30");
 
   const spaceRow: RawSpaceRow = {
     code,
@@ -357,6 +339,10 @@ export async function createSpace(params: {
     partner_b_lat: cityB.lat,
     partner_b_lon: cityB.lon,
     partner_b_tz: cityB.tz,
+    partner_a_wake: wakeA,
+    partner_a_sleep: sleepA,
+    partner_b_wake: wakeB,
+    partner_b_sleep: sleepB,
     partner_a_mood: "cozy",
     partner_a_mood_note: "",
     partner_a_mood_updated_at: now,
@@ -376,10 +362,11 @@ export async function createSpace(params: {
           code, pin_hash, partner_a_name, partner_b_name,
           partner_a_city, partner_a_lat, partner_a_lon, partner_a_tz,
           partner_b_city, partner_b_lat, partner_b_lon, partner_b_tz,
+          partner_a_wake, partner_a_sleep, partner_b_wake, partner_b_sleep,
           partner_a_mood, partner_a_mood_note, partner_a_mood_updated_at,
           partner_b_mood, partner_b_mood_note, partner_b_mood_updated_at,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         spaceRow.code,
@@ -394,6 +381,10 @@ export async function createSpace(params: {
         spaceRow.partner_b_lat,
         spaceRow.partner_b_lon,
         spaceRow.partner_b_tz,
+        wakeA,
+        sleepA,
+        wakeB,
+        sleepB,
         spaceRow.partner_a_mood,
         spaceRow.partner_a_mood_note,
         spaceRow.partner_a_mood_updated_at,
@@ -506,8 +497,8 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
       await d1
         .prepare(
           `INSERT OR IGNORE INTO daily_questions
-           (id, space_code, date_key, category, question_ko, question_en, source, answer_a, answered_a_at, answer_b, answered_b_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?)`
+           (id, space_code, date_key, category, question_ko, question_en, source, mood_a, mood_b, answer_a, answered_a_at, answer_b, answered_b_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?)`
         )
         .bind(
           makeId("q"),
@@ -563,6 +554,8 @@ async function ensureTodayQuestion(space: RawSpaceRow, forceRefresh = false): Pr
       question_ko: generated.questionKo,
       question_en: generated.questionEn,
       source: generated.source,
+      mood_a: null,
+      mood_b: null,
       answer_a: null,
       answered_a_at: null,
       answer_b: null,
@@ -660,6 +653,8 @@ export async function getSpaceSnapshot(
         lon: space.partner_a_lon,
         tz: space.partner_a_tz,
       },
+      wakeTime: sanitizeClock(space.partner_a_wake || "", "07:30"),
+      sleepTime: sanitizeClock(space.partner_a_sleep || "", "23:30"),
       mood: VALID_MOODS.has(space.partner_a_mood as MoodId)
         ? (space.partner_a_mood as MoodId)
         : "cozy",
@@ -675,9 +670,11 @@ export async function getSpaceSnapshot(
         lon: space.partner_b_lon,
         tz: space.partner_b_tz,
       },
+      wakeTime: sanitizeClock(space.partner_b_wake || "", "07:30"),
+      sleepTime: sanitizeClock(space.partner_b_sleep || "", "23:30"),
       mood: VALID_MOODS.has(space.partner_b_mood as MoodId)
         ? (space.partner_b_mood as MoodId)
-        : "starry",
+        : "sunny",
       moodNote: space.partner_b_mood_note || "",
       moodUpdatedAt: space.partner_b_mood_updated_at || space.created_at,
     },
@@ -709,6 +706,7 @@ export async function getSpaceSnapshot(
         targetRole: m.target_role,
         authorRole: m.author_role,
         promptText: m.prompt_text,
+        promptPhotoDataUrl: m.prompt_photo_data_url ?? null,
         photoDataUrl: m.photo_data_url,
         caption: m.caption,
         stampATime: m.stamp_a_time,
@@ -744,6 +742,10 @@ export async function updateSpaceProfiles(
     nameB?: string;
     cityA?: CityConfig;
     cityB?: CityConfig;
+    wakeA?: string;
+    sleepA?: string;
+    wakeB?: string;
+    sleepB?: string;
   }
 ): Promise<void> {
   const now = Date.now();
@@ -764,6 +766,10 @@ export async function updateSpaceProfiles(
     lon: space.partner_b_lon,
     tz: space.partner_b_tz,
   };
+  const nextWakeA = sanitizeClock(updates.wakeA || "", space.partner_a_wake || "07:30");
+  const nextSleepA = sanitizeClock(updates.sleepA || "", space.partner_a_sleep || "23:30");
+  const nextWakeB = sanitizeClock(updates.wakeB || "", space.partner_b_wake || "07:30");
+  const nextSleepB = sanitizeClock(updates.sleepB || "", space.partner_b_sleep || "23:30");
 
   const d1 = getD1();
   if (d1) {
@@ -773,6 +779,7 @@ export async function updateSpaceProfiles(
           partner_a_name = ?, partner_b_name = ?,
           partner_a_city = ?, partner_a_lat = ?, partner_a_lon = ?, partner_a_tz = ?,
           partner_b_city = ?, partner_b_lat = ?, partner_b_lon = ?, partner_b_tz = ?,
+          partner_a_wake = ?, partner_a_sleep = ?, partner_b_wake = ?, partner_b_sleep = ?,
           updated_at = ?
          WHERE code = ?`
       )
@@ -787,6 +794,10 @@ export async function updateSpaceProfiles(
         nextBCity.lat,
         nextBCity.lon,
         nextBCity.tz,
+        nextWakeA,
+        nextSleepA,
+        nextWakeB,
+        nextSleepB,
         now,
         code
       )
@@ -807,46 +818,12 @@ export async function updateSpaceProfiles(
     partner_b_lat: nextBCity.lat,
     partner_b_lon: nextBCity.lon,
     partner_b_tz: nextBCity.tz,
+    partner_a_wake: nextWakeA,
+    partner_a_sleep: nextSleepA,
+    partner_b_wake: nextWakeB,
+    partner_b_sleep: nextSleepB,
     updated_at: now,
   };
-  await writeLocalDb(local);
-}
-
-export async function updatePartnerMood(
-  code: string,
-  role: PartnerRole,
-  mood: MoodId,
-  note: string
-): Promise<void> {
-  const safeMood: MoodId = VALID_MOODS.has(mood) ? mood : "cozy";
-  const safeNote = (note || "").trim().slice(0, 80);
-  const now = Date.now();
-  const d1 = getD1();
-
-  if (d1) {
-    const colMood = role === "a" ? "partner_a_mood" : "partner_b_mood";
-    const colNote = role === "a" ? "partner_a_mood_note" : "partner_b_mood_note";
-    const colTs = role === "a" ? "partner_a_mood_updated_at" : "partner_b_mood_updated_at";
-    await d1
-      .prepare(`UPDATE spaces SET ${colMood} = ?, ${colNote} = ?, ${colTs} = ?, updated_at = ? WHERE code = ?`)
-      .bind(safeMood, safeNote, now, now, code)
-      .run();
-    return;
-  }
-
-  const local = await readLocalDb();
-  const space = local.spaces[code];
-  if (!space) return;
-  if (role === "a") {
-    space.partner_a_mood = safeMood;
-    space.partner_a_mood_note = safeNote;
-    space.partner_a_mood_updated_at = now;
-  } else {
-    space.partner_b_mood = safeMood;
-    space.partner_b_mood_note = safeNote;
-    space.partner_b_mood_updated_at = now;
-  }
-  space.updated_at = now;
   await writeLocalDb(local);
 }
 
@@ -855,19 +832,23 @@ export async function sendDailySignal(
   role: PartnerRole,
   localDate: string,
   tag: SignalTag
-): Promise<{ sent: boolean; alreadySent: boolean }> {
+): Promise<{ sent: boolean; alreadySent: boolean; pushSent: number }> {
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(localDate) ? localDate : todayUtcDateKey();
   const safeTag: SignalTag = VALID_SIGNALS.has(tag) ? tag : "thinking";
   const now = Date.now();
-  const d1 = getD1();
+  const space = await getRawSpace(code);
+  const senderName =
+    role === "a" ? space?.partner_a_name || "Partner" : space?.partner_b_name || "Partner";
+  const targetRole: PartnerRole = role === "a" ? "b" : "a";
 
+  const d1 = getD1();
   if (d1) {
     const existing = await d1
       .prepare("SELECT id FROM signals WHERE space_code = ? AND sender_role = ? AND local_date = ?")
       .bind(code, role, safeDate)
       .first<{ id: string }>();
     if (existing) {
-      return { sent: false, alreadySent: true };
+      return { sent: false, alreadySent: true, pushSent: 0 };
     }
     await d1
       .prepare(
@@ -876,25 +857,33 @@ export async function sendDailySignal(
       .bind(makeId("sig"), code, role, safeDate, safeTag, now)
       .run();
     await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
-    return { sent: true, alreadySent: false };
+  } else {
+    const local = await readLocalDb();
+    const dup = local.signals.find(
+      (s) => s.space_code === code && s.sender_role === role && s.local_date === safeDate
+    );
+    if (dup) return { sent: false, alreadySent: true, pushSent: 0 };
+    local.signals.push({
+      id: makeId("sig"),
+      space_code: code,
+      sender_role: role,
+      local_date: safeDate,
+      tag: safeTag,
+      created_at: now,
+    });
+    if (local.spaces[code]) local.spaces[code].updated_at = now;
+    await writeLocalDb(local);
   }
 
-  const local = await readLocalDb();
-  const dup = local.signals.find(
-    (s) => s.space_code === code && s.sender_role === role && s.local_date === safeDate
-  );
-  if (dup) return { sent: false, alreadySent: true };
-  local.signals.push({
-    id: makeId("sig"),
-    space_code: code,
-    sender_role: role,
-    local_date: safeDate,
-    tag: safeTag,
-    created_at: now,
-  });
-  if (local.spaces[code]) local.spaces[code].updated_at = now;
-  await writeLocalDb(local);
-  return { sent: true, alreadySent: false };
+  // Send real Web Push notification to partner's subscribed device(s)
+  const pushSent = await sendPushToPartner(code, targetRole, (partnerLang) => ({
+    title: `WeeHours · ${senderName}`,
+    body: SIGNAL_LABELS[safeTag][partnerLang],
+    url: `/?space=${encodeURIComponent(code)}&tab=sky`,
+    tag: `weehours-signal-${safeDate}`,
+  }));
+
+  return { sent: true, alreadySent: false, pushSent };
 }
 
 export async function addVoiceDrop(
@@ -946,7 +935,6 @@ export async function addVoiceDrop(
         row.created_at
       )
       .run();
-    // Prune older voice drops beyond latest 16 to keep D1 lean
     await d1
       .prepare(
         `DELETE FROM voice_drops WHERE space_code = ? AND id NOT IN (
@@ -983,10 +971,18 @@ export async function assignMorningMission(
   code: string,
   authorRole: PartnerRole,
   promptText: string,
-  dateKey: string
+  dateKey: string,
+  promptPhotoDataUrl?: string | null
 ): Promise<void> {
   const cleanPrompt = promptText.trim().slice(0, 140);
   if (!cleanPrompt) throw new Error("EMPTY_MISSION");
+  let safePromptPhoto: string | null = null;
+  if (promptPhotoDataUrl) {
+    if (!promptPhotoDataUrl.startsWith("data:image/")) throw new Error("INVALID_IMAGE");
+    if (promptPhotoDataUrl.length > MAX_MEDIA_BYTES) throw new Error("IMAGE_TOO_LARGE");
+    safePromptPhoto = promptPhotoDataUrl;
+  }
+
   const targetRole: PartnerRole = authorRole === "a" ? "b" : "a";
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : todayUtcDateKey();
   const now = Date.now();
@@ -998,6 +994,7 @@ export async function assignMorningMission(
     target_role: targetRole,
     author_role: authorRole,
     prompt_text: cleanPrompt,
+    prompt_photo_data_url: safePromptPhoto,
     photo_data_url: null,
     caption: "",
     stamp_a_time: "",
@@ -1013,12 +1010,21 @@ export async function assignMorningMission(
     await d1
       .prepare(
         `INSERT INTO missions (
-          id, space_code, date_key, target_role, author_role, prompt_text,
+          id, space_code, date_key, target_role, author_role, prompt_text, prompt_photo_data_url,
           photo_data_url, caption, stamp_a_time, stamp_a_weather, stamp_b_time, stamp_b_weather,
           completed_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, NULL, '', '', '', '', '', NULL, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, '', '', '', '', '', NULL, ?)`
       )
-      .bind(row.id, row.space_code, row.date_key, row.target_role, row.author_role, row.prompt_text, row.created_at)
+      .bind(
+        row.id,
+        row.space_code,
+        row.date_key,
+        row.target_role,
+        row.author_role,
+        row.prompt_text,
+        safePromptPhoto,
+        row.created_at
+      )
       .run();
     await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
     return;
@@ -1107,24 +1113,74 @@ export async function deleteMission(code: string, missionId: string): Promise<vo
   await writeLocalDb(local);
 }
 
+export async function setDailyQuestionMood(
+  code: string,
+  questionId: string,
+  role: PartnerRole,
+  mood: MoodId
+): Promise<void> {
+  if (!VALID_MOODS.has(mood)) throw new Error("INVALID_MOOD");
+  const todayKey = todayUtcDateKey();
+  const now = Date.now();
+  const d1 = getD1();
+
+  if (d1) {
+    const q = await d1
+      .prepare("SELECT date_key FROM daily_questions WHERE id = ? AND space_code = ?")
+      .bind(questionId, code)
+      .first<{ date_key: string }>();
+    if (!q) throw new Error("QUESTION_NOT_FOUND");
+    if (q.date_key !== todayKey) throw new Error("MOOD_LOCKED_PAST_DAY");
+
+    const col = role === "a" ? "mood_a" : "mood_b";
+    await d1
+      .prepare(`UPDATE daily_questions SET ${col} = ? WHERE id = ? AND space_code = ?`)
+      .bind(mood, questionId, code)
+      .run();
+    await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
+    return;
+  }
+
+  const local = await readLocalDb();
+  const q = local.questions.find((item) => item.id === questionId && item.space_code === code);
+  if (!q) throw new Error("QUESTION_NOT_FOUND");
+  if (q.date_key !== todayKey) throw new Error("MOOD_LOCKED_PAST_DAY");
+  if (role === "a") q.mood_a = mood;
+  else q.mood_b = mood;
+  if (local.spaces[code]) local.spaces[code].updated_at = now;
+  await writeLocalDb(local);
+}
+
 export async function answerDailyQuestion(
   code: string,
   questionId: string,
   role: PartnerRole,
-  answerText: string
+  answerText: string,
+  mood?: MoodId | null
 ): Promise<void> {
   const clean = answerText.trim().slice(0, 500);
   if (!clean) throw new Error("EMPTY_ANSWER");
+  const safeMood = mood && VALID_MOODS.has(mood) ? mood : null;
   const now = Date.now();
   const d1 = getD1();
 
   if (d1) {
     const colAns = role === "a" ? "answer_a" : "answer_b";
     const colTs = role === "a" ? "answered_a_at" : "answered_b_at";
-    await d1
-      .prepare(`UPDATE daily_questions SET ${colAns} = ?, ${colTs} = ? WHERE id = ? AND space_code = ?`)
-      .bind(clean, now, questionId, code)
-      .run();
+    const colMood = role === "a" ? "mood_a" : "mood_b";
+    if (safeMood) {
+      await d1
+        .prepare(
+          `UPDATE daily_questions SET ${colAns} = ?, ${colTs} = ?, ${colMood} = ? WHERE id = ? AND space_code = ?`
+        )
+        .bind(clean, now, safeMood, questionId, code)
+        .run();
+    } else {
+      await d1
+        .prepare(`UPDATE daily_questions SET ${colAns} = ?, ${colTs} = ? WHERE id = ? AND space_code = ?`)
+        .bind(clean, now, questionId, code)
+        .run();
+    }
     await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
     return;
   }
@@ -1135,9 +1191,11 @@ export async function answerDailyQuestion(
     if (role === "a") {
       q.answer_a = clean;
       q.answered_a_at = now;
+      if (safeMood) q.mood_a = safeMood;
     } else {
       q.answer_b = clean;
       q.answered_b_at = now;
+      if (safeMood) q.mood_b = safeMood;
     }
   }
   if (local.spaces[code]) local.spaces[code].updated_at = now;

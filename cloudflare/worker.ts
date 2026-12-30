@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { GET as pushGet, POST as pushPost } from "../src/app/api/push/route";
 import { GET as spaceGet, POST as spacePost } from "../src/app/api/space/route";
 import { GET as weatherGet } from "../src/app/api/weather/route";
 import {
@@ -23,6 +24,15 @@ export default {
       return runWithCloudflareEnv(env, async () => {
         const nextReq = new NextRequest(request);
         if (request.method === "GET") return weatherGet(nextReq);
+        return new Response("Method Not Allowed", { status: 405 });
+      });
+    }
+
+    if (url.pathname === "/api/push") {
+      return runWithCloudflareEnv(env, async () => {
+        const nextReq = new NextRequest(request);
+        if (request.method === "GET") return pushGet();
+        if (request.method === "POST") return pushPost(nextReq);
         return new Response("Method Not Allowed", { status: 405 });
       });
     }

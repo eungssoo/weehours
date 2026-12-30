@@ -1,13 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Mic, Pause, Play, Send, Sparkles, Square, Trash2, Volume2 } from "lucide-react";
-import { MOOD_LABELS, SIGNAL_LABELS, t } from "@/lib/i18n";
+import {
+  Bell,
+  BellRing,
+  Check,
+  Mic,
+  Pause,
+  Play,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  Volume2,
+} from "lucide-react";
+import { playSoftChime, triggerHaptic } from "@/lib/chime";
+import { SIGNAL_LABELS, t } from "@/lib/i18n";
 import { blobToDataUrl, pickSupportedAudioMime } from "@/lib/mediaUtils";
 import { getCityTimeInfo } from "@/lib/skyUtils";
 import type {
   AppLang,
-  MoodId,
   PartnerProfile,
   SignalEntry,
   SignalTag,
@@ -15,7 +27,6 @@ import type {
   WeatherSnapshot,
 } from "@/types/weehours";
 import { DualSkyCard } from "./DualSkyCard";
-import { ALL_MOODS, MoodSticker } from "./MoodStickers";
 
 const SIGNAL_TAGS: SignalTag[] = ["thinking", "morning", "night", "miss"];
 
@@ -28,7 +39,10 @@ export function SkyTab({
   voiceDrops,
   now,
   lang,
-  onUpdateMood,
+  pushSubscribed,
+  pushBusy,
+  onTogglePush,
+  onOpenSchedule,
   onSendSignal,
   onAddVoiceDrop,
   onDeleteVoiceDrop,
@@ -41,7 +55,10 @@ export function SkyTab({
   voiceDrops: VoiceDropEntry[];
   now: Date;
   lang: AppLang;
-  onUpdateMood: (mood: MoodId, note: string) => Promise<void>;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
+  onTogglePush: () => Promise<void>;
+  onOpenSchedule: () => void;
   onSendSignal: (localDate: string, tag: SignalTag) => Promise<void>;
   onAddVoiceDrop: (payload: {
     audioDataUrl: string;
@@ -55,16 +72,6 @@ export function SkyTab({
   const text = t(lang);
   const myTimeInfo = getCityTimeInfo(now, me.city.tz, lang);
   const partnerTimeInfo = getCityTimeInfo(now, partner.city.tz, lang);
-
-  // Mood state
-  const [moodDrawerOpen, setMoodDrawerOpen] = useState(false);
-  const [draftMood, setDraftMood] = useState<MoodId>(me.mood);
-  const [draftNote, setDraftNote] = useState(me.moodNote);
-
-  useEffect(() => {
-    setDraftMood(me.mood);
-    setDraftNote(me.moodNote);
-  }, [me.mood, me.moodNote]);
 
   // Signal state (once per sender local day!)
   const [selectedSignalTag, setSelectedSignalTag] = useState<SignalTag>("thinking");
@@ -102,9 +109,7 @@ export function SkyTab({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-      if (audioElRef.current) {
-        audioElRef.current.pause();
-      }
+      if (audioElRef.current) audioElRef.current.pause();
     };
   }, [recordedUrl]);
 
@@ -159,6 +164,7 @@ export function SkyTab({
 
       mediaRecorderRef.current = recorder;
       recorder.start();
+      triggerHaptic(14);
       setRecording(true);
 
       timerRef.current = setInterval(() => {
@@ -188,13 +194,16 @@ export function SkyTab({
         senderLocalTime: `${myShort} ${myTimeInfo.timeText}`,
         partnerLocalTime: `${partnerShort} ${partnerTimeInfo.timeText}`,
       });
+      triggerHaptic(14);
       if (recordedUrl) URL.revokeObjectURL(recordedUrl);
       setRecordedBlob(null);
       setRecordedUrl(null);
       setVoiceCaption("");
       setRecordMs(0);
     } catch {
-      setVoiceError(lang === "ko" ? "음성 전송에 실패했어요. 다시 시도해 주세요." : "Failed to save voice drop.");
+      setVoiceError(
+        lang === "ko" ? "음성 전송에 실패했어요. 다시 시도해 주세요." : "Failed to save voice drop."
+      );
     } finally {
       setSendingVoice(false);
     }
@@ -220,25 +229,13 @@ export function SkyTab({
   const handleSendSignalClick = async () => {
     if (myTodaySignal || sendingSignal) return;
     setSendingSignal(true);
-    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-      navigator.vibrate([18, 40, 24]);
-    }
+    triggerHaptic([16, 40, 20]);
+    playSoftChime("signal");
     try {
       await onSendSignal(myTimeInfo.dateKey, selectedSignalTag);
     } finally {
       setSendingSignal(false);
     }
-  };
-
-  const handleQuickMoodPick = async (mood: MoodId) => {
-    setDraftMood(mood);
-    await onUpdateMood(mood, draftNote);
-  };
-
-  const handleMoodNoteSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onUpdateMood(draftMood, draftNote);
-    setMoodDrawerOpen(false);
   };
 
   return (
@@ -250,86 +247,42 @@ export function SkyTab({
         weatherPartner={weatherPartner}
         now={now}
         lang={lang}
-        onTapMyMood={() => setMoodDrawerOpen((prev) => !prev)}
+        onOpenSchedule={onOpenSchedule}
       />
-
-      {/* Today's Cute Mood Sticker Bar */}
-      <section className="surface-card rounded-3xl p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <MoodSticker mood={me.mood} size={32} />
-            <div>
-              <h3 className="text-sm font-semibold text-white">{text.moodTitle}</h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {MOOD_LABELS[me.mood][lang]}
-                {me.moodNote ? ` · ${me.moodNote}` : ""}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMoodDrawerOpen((v) => !v)}
-            className="min-h-[44px] rounded-full border border-white/12 bg-white/5 px-3.5 text-xs font-medium text-white/85 transition hover:bg-white/10"
-          >
-            {moodDrawerOpen ? text.close : text.moodChangeBtn}
-          </button>
-        </div>
-
-        {/* Always-handy horizontal sticker strip */}
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-          {ALL_MOODS.map((m) => {
-            const active = me.mood === m;
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => handleQuickMoodPick(m)}
-                className={`flex min-h-[64px] min-w-[66px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border px-2.5 py-2 transition active:scale-95 ${
-                  active
-                    ? "border-amber-400/60 bg-amber-400/15 text-amber-100"
-                    : "border-white/8 bg-white/[0.03] text-white/70 hover:bg-white/[0.07]"
-                }`}
-              >
-                <MoodSticker mood={m} size={36} />
-                <span className="text-[11px] font-medium">{MOOD_LABELS[m][lang]}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {moodDrawerOpen && (
-          <form onSubmit={handleMoodNoteSave} className="mt-3 flex gap-2">
-            <input
-              type="text"
-              maxLength={80}
-              value={draftNote}
-              onChange={(e) => setDraftNote(e.target.value)}
-              placeholder={text.moodNotePlaceholder}
-              className="min-h-[44px] flex-1 rounded-2xl border border-white/10 bg-black/30 px-3.5 text-sm text-white placeholder:text-white/35 focus:border-amber-400/60 focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="min-h-[44px] shrink-0 rounded-2xl bg-amber-400 px-4 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 active:scale-95"
-            >
-              {text.moodSave}
-            </button>
-          </form>
-        )}
-      </section>
 
       {/* Once-a-Day One-Tap Signal + 10s Voice Drop */}
       <div className="grid gap-4 md:grid-cols-2">
-        {/* Once-a-Day Signal */}
+        {/* Once-a-Day Signal with Real Web Push Toggle */}
         <section className="surface-card flex flex-col justify-between rounded-3xl p-4">
           <div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-white">{text.signalTitle}</h3>
-                <p className="text-xs text-[var(--text-secondary)]">{text.signalSub}</p>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-white">{text.signalTitle}</h3>
+                  <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    {text.signalDailyCap}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{text.signalSub}</p>
               </div>
-              <span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
-                {text.signalDailyCap}
-              </span>
+
+              <button
+                type="button"
+                onClick={onTogglePush}
+                disabled={pushBusy}
+                className={`flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition active:scale-95 disabled:opacity-50 ${
+                  pushSubscribed
+                    ? "border-emerald-400/40 bg-emerald-400/12 text-emerald-200"
+                    : "border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.1]"
+                }`}
+              >
+                {pushSubscribed ? (
+                  <BellRing className="h-3.5 w-3.5 text-emerald-300" />
+                ) : (
+                  <Bell className="h-3.5 w-3.5 text-amber-300" />
+                )}
+                <span>{pushSubscribed ? text.pushEnabled : text.pushEnable}</span>
+              </button>
             </div>
 
             {partnerLatestSignal ? (
@@ -356,8 +309,11 @@ export function SkyTab({
                   <button
                     key={tag}
                     type="button"
-                    onClick={() => setSelectedSignalTag(tag)}
-                    className={`min-h-[34px] rounded-full border px-3 text-xs font-medium transition ${
+                    onClick={() => {
+                      setSelectedSignalTag(tag);
+                      triggerHaptic(8);
+                    }}
+                    className={`min-h-[38px] rounded-full border px-3 text-xs font-medium transition ${
                       selectedSignalTag === tag
                         ? "border-amber-400/70 bg-amber-400/20 text-amber-100"
                         : "border-white/10 bg-white/[0.03] text-white/70 hover:bg-white/[0.07]"
@@ -409,13 +365,12 @@ export function SkyTab({
               </p>
             )}
 
-            {/* Recorder controls */}
             <div className="mt-3">
               {recording ? (
                 <div className="space-y-2.5 rounded-2xl border border-rose-400/35 bg-rose-500/10 p-3">
                   <div className="flex items-center justify-between text-xs font-semibold text-rose-200">
                     <span className="flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-rose-400 animate-ping" />
+                      <span className="h-2 w-2 animate-ping rounded-full bg-rose-400" />
                       {text.voiceRecording}
                     </span>
                     <span className="tabular-nums">
@@ -446,12 +401,12 @@ export function SkyTab({
                     <button
                       type="button"
                       onClick={() => togglePlayVoice("__draft__", recordedUrl)}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-sky-400 text-zinc-950"
+                      className="flex h-11 w-11 items-center justify-center rounded-full bg-sky-400 text-zinc-950"
                     >
                       {playingId === "__draft__" ? (
                         <Pause className="h-4 w-4 fill-current" />
                       ) : (
-                        <Play className="h-4 w-4 fill-current ml-0.5" />
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
                       )}
                     </button>
                     <span className="tabular-nums flex-1 text-xs font-medium text-sky-100">
@@ -464,7 +419,7 @@ export function SkyTab({
                         setRecordedUrl(null);
                         setRecordedBlob(null);
                       }}
-                      className="text-xs text-white/60 hover:text-white"
+                      className="min-h-[36px] px-2 text-xs text-white/60 hover:text-white"
                     >
                       {text.voiceDiscard}
                     </button>
@@ -476,13 +431,13 @@ export function SkyTab({
                       value={voiceCaption}
                       onChange={(e) => setVoiceCaption(e.target.value)}
                       placeholder={text.voiceCaptionPlaceholder}
-                      className="min-h-[42px] flex-1 rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white placeholder:text-white/35 focus:outline-none"
+                      className="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white placeholder:text-white/35 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleSendVoice}
                       disabled={sendingVoice}
-                      className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 text-sm font-semibold text-zinc-950 transition active:scale-95 disabled:opacity-60"
+                      className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 text-sm font-semibold text-zinc-950 transition active:scale-95 disabled:opacity-60"
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>{text.voiceSend}</span>
@@ -502,12 +457,19 @@ export function SkyTab({
             </div>
           </div>
 
-          {/* Recent voice drops list */}
           <div className="mt-4 space-y-2">
             {voiceDrops.length === 0 ? (
-              <p className="rounded-2xl bg-white/[0.03] px-3.5 py-3 text-xs text-[var(--text-muted)]">
-                {text.voiceEmpty}
-              </p>
+              <div className="flex items-center gap-3 rounded-2xl bg-white/[0.03] px-3.5 py-3">
+                <svg width="36" height="24" viewBox="0 0 36 24" fill="none" className="shrink-0" aria-hidden="true">
+                  <rect x="2" y="9" width="3" height="6" rx="1.5" fill="#7CB7E8" fillOpacity="0.45" />
+                  <rect x="8" y="5" width="3" height="14" rx="1.5" fill="#7CB7E8" fillOpacity="0.7" />
+                  <rect x="14" y="2" width="3" height="20" rx="1.5" fill="#F4A261" fillOpacity="0.85" />
+                  <rect x="20" y="6" width="3" height="12" rx="1.5" fill="#7CB7E8" fillOpacity="0.7" />
+                  <rect x="26" y="8" width="3" height="8" rx="1.5" fill="#7CB7E8" fillOpacity="0.5" />
+                  <rect x="32" y="10" width="2" height="4" rx="1" fill="#7CB7E8" fillOpacity="0.35" />
+                </svg>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">{text.voiceEmpty}</p>
+              </div>
             ) : (
               voiceDrops.slice(0, 4).map((drop) => {
                 const isMine = drop.senderRole === me.role;
@@ -526,16 +488,14 @@ export function SkyTab({
                       type="button"
                       onClick={() => togglePlayVoice(drop.id, drop.audioDataUrl)}
                       aria-label={isPlaying ? "Pause" : "Play"}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
-                        isMine
-                          ? "bg-white/15 text-white"
-                          : "bg-sky-400 text-zinc-950"
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+                        isMine ? "bg-white/15 text-white" : "bg-sky-400 text-zinc-950"
                       }`}
                     >
                       {isPlaying ? (
                         <Pause className="h-3.5 w-3.5 fill-current" />
                       ) : (
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                       )}
                     </button>
                     <div className="min-w-0 flex-1">
@@ -558,9 +518,9 @@ export function SkyTab({
                         type="button"
                         onClick={() => onDeleteVoiceDrop(drop.id)}
                         aria-label={text.delete}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
+                        className="flex h-10 w-10 items-center justify-center rounded-full text-white/35 transition hover:bg-white/10 hover:text-rose-300"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     )}
                   </div>

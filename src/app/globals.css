@@ -4,7 +4,7 @@
   --surface-0: #090b10;
   --surface-1: #111520;
   --surface-2: #181e2d;
-  --surface-glass: rgba(17, 21, 32, 0.78);
+  --surface-glass: rgba(17, 21, 32, 0.82);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f5f6fa;
@@ -54,6 +54,7 @@ select {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* 120Hz scroll-safe solid surfaces (no nested backdrop-filter inside lists) */
 .surface-card {
   background: var(--surface-1);
   border: 1px solid var(--border-subtle);
@@ -93,10 +94,10 @@ select {
 @keyframes softPulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(244, 162, 97, 0.35);
+    box-shadow: 0 0 0 0 rgba(244, 162, 97, 0.34);
   }
   50% {
-    box-shadow: 0 0 0 12px rgba(244, 162, 97, 0);
+    box-shadow: 0 0 0 11px rgba(244, 162, 97, 0);
   }
 }
 
@@ -112,10 +113,12 @@ select {
 
 .animate-twinkle {
   animation: twinkle 3.4s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .animate-rain {
   animation: rainFall 1.3s linear infinite;
+  will-change: transform, opacity;
 }
 
 .animate-signal-pulse {
@@ -124,6 +127,20 @@ select {
 
 .animate-wave {
   animation: waveBar 0.7s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Phase E: Idle / Background / Modal-occluded GPU Power Saving */
+[data-app-idle="true"] *,
+[data-modal-open="true"] .sky-canvas-layer * {
+  animation-play-state: paused !important;
+}
+
+/* Phase B: Smooth View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -131,6 +148,10 @@ select {
   .animate-rain,
   .animate-signal-pulse,
   .animate-wave {
-    animation: none;
+    animation: none !important;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
   }
 }

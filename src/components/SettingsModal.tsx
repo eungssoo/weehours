@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, LogOut, MapPin, Search, X } from "lucide-react";
+import { Bell, BellRing, Check, Clock, Copy, Globe, LogOut, MapPin, Search, X } from "lucide-react";
 import { QUICK_CITY_PRESETS } from "@/data/presets";
+import { triggerHaptic } from "@/lib/chime";
 import { t } from "@/lib/i18n";
 import type { AppLang, CityConfig, PartnerProfile, PartnerRole } from "@/types/weehours";
 
@@ -69,7 +70,7 @@ function CityPicker({
         <button
           type="button"
           onClick={() => setOpenSearch((v) => !v)}
-          className="min-h-[34px] shrink-0 rounded-full border border-white/12 bg-white/5 px-3 text-xs font-medium text-white/85 hover:bg-white/10"
+          className="min-h-[40px] shrink-0 rounded-full border border-white/12 bg-white/5 px-3 text-xs font-medium text-white/85 hover:bg-white/10"
         >
           {openSearch ? text.close : lang === "ko" ? "도시 변경" : "Change"}
         </button>
@@ -84,13 +85,11 @@ function CityPicker({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={text.citySearchPlaceholder}
-              className="min-h-[42px] w-full rounded-xl border border-white/12 bg-black/40 pl-9 pr-3 text-sm text-white placeholder:text-white/35 focus:border-amber-400/60 focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-white/12 bg-black/40 pl-9 pr-3 text-sm text-white placeholder:text-white/35 focus:border-amber-400/60 focus:outline-none"
             />
           </div>
 
-          {searching && (
-            <p className="px-1 text-xs text-white/55">{text.citySearching}</p>
-          )}
+          {searching && <p className="px-1 text-xs text-white/55">{text.citySearching}</p>}
 
           {!searching && query.trim().length >= 2 && results.length === 0 && (
             <p className="px-1 text-xs text-white/50">{text.cityNoResult}</p>
@@ -108,7 +107,7 @@ function CityPicker({
                     setResults([]);
                     setOpenSearch(false);
                   }}
-                  className="flex w-full items-center justify-between rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs text-white hover:bg-amber-400/15"
+                  className="flex min-h-[40px] w-full items-center justify-between rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs text-white hover:bg-amber-400/15"
                 >
                   <span className="truncate font-medium">{item.name}</span>
                   <span className="ml-2 shrink-0 text-[10px] text-white/50">{item.tz}</span>
@@ -117,7 +116,6 @@ function CityPicker({
             </div>
           )}
 
-          {/* Quick preset chips */}
           <div className="flex flex-wrap gap-1.5 pt-1">
             {QUICK_CITY_PRESETS.map((preset) => (
               <button
@@ -127,7 +125,7 @@ function CityPicker({
                   onSelect(preset);
                   setOpenSearch(false);
                 }}
-                className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/75 hover:border-amber-300/50 hover:text-amber-100"
+                className="min-h-[34px] rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/75 hover:border-amber-300/50 hover:text-amber-100"
               >
                 {preset.name.split(",")[0]}
               </button>
@@ -146,6 +144,9 @@ export function SettingsModal({
   lang,
   partnerA,
   partnerB,
+  pushSubscribed,
+  pushBusy,
+  onTogglePush,
   onClose,
   onChangeRole,
   onChangeLang,
@@ -159,6 +160,9 @@ export function SettingsModal({
   lang: AppLang;
   partnerA: PartnerProfile;
   partnerB: PartnerProfile;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
+  onTogglePush: () => Promise<void>;
   onClose: () => void;
   onChangeRole: (next: PartnerRole) => void;
   onChangeLang: (next: AppLang) => void;
@@ -167,6 +171,10 @@ export function SettingsModal({
     nameB: string;
     cityA: CityConfig;
     cityB: CityConfig;
+    wakeA: string;
+    sleepA: string;
+    wakeB: string;
+    sleepB: string;
   }) => Promise<void>;
   onCopyInvite: () => void;
   onLeaveSpace: () => void;
@@ -176,7 +184,15 @@ export function SettingsModal({
   const [nameB, setNameB] = useState(partnerB.name);
   const [cityA, setCityA] = useState<CityConfig>(partnerA.city);
   const [cityB, setCityB] = useState<CityConfig>(partnerB.city);
+  const [wakeA, setWakeA] = useState(partnerA.wakeTime);
+  const [sleepA, setSleepA] = useState(partnerA.sleepTime);
+  const [wakeB, setWakeB] = useState(partnerB.wakeTime);
+  const [sleepB, setSleepB] = useState(partnerB.sleepTime);
   const [saving, setSaving] = useState(false);
+
+  // Velocity-based swipe-down handle
+  const [sheetY, setSheetY] = useState(0);
+  const dragRef = useRef<{ y: number; ts: number } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -184,6 +200,11 @@ export function SettingsModal({
       setNameB(partnerB.name);
       setCityA(partnerA.city);
       setCityB(partnerB.city);
+      setWakeA(partnerA.wakeTime);
+      setSleepA(partnerA.sleepTime);
+      setWakeB(partnerB.wakeTime);
+      setSleepB(partnerB.sleepTime);
+      setSheetY(0);
     }
   }, [open, partnerA, partnerB]);
 
@@ -193,7 +214,8 @@ export function SettingsModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSaveProfiles({ nameA, nameB, cityA, cityB });
+      await onSaveProfiles({ nameA, nameB, cityA, cityB, wakeA, sleepA, wakeB, sleepB });
+      triggerHaptic(12);
       onClose();
     } finally {
       setSaving(false);
@@ -206,9 +228,37 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/12 bg-[#111520] p-5 shadow-2xl sm:rounded-3xl"
+        role="dialog"
+        aria-modal="true"
+        className="safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/12 bg-[#111520] p-5 shadow-2xl transition-transform sm:rounded-3xl"
+        style={{ transform: `translate3d(0, ${sheetY}px, 0)` }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Drag Handle for swipe-down dismiss */}
+        <div
+          className="mb-3 flex cursor-grab justify-center py-1"
+          onTouchStart={(e) => {
+            dragRef.current = { y: e.touches[0].clientY, ts: Date.now() };
+          }}
+          onTouchMove={(e) => {
+            if (!dragRef.current) return;
+            const dy = e.touches[0].clientY - dragRef.current.y;
+            if (dy > 0) setSheetY(dy);
+          }}
+          onTouchEnd={() => {
+            if (!dragRef.current) return;
+            const dt = Math.max(1, Date.now() - dragRef.current.ts);
+            if (sheetY > 95 || sheetY / dt > 0.55) {
+              triggerHaptic(10);
+              onClose();
+            }
+            setSheetY(0);
+            dragRef.current = null;
+          }}
+        >
+          <span className="h-1.5 w-11 rounded-full bg-white/20" />
+        </div>
+
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-white">{text.settingsTitle}</h2>
@@ -226,15 +276,30 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Invite Link Quick Copy */}
-        <button
-          type="button"
-          onClick={onCopyInvite}
-          className="mt-4 flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-amber-400/25 bg-amber-400/10 px-4 text-xs font-semibold text-amber-100 hover:bg-amber-400/15"
-        >
-          <span>{text.shareSpace} ({spaceCode})</span>
-          <Copy className="h-4 w-4" />
-        </button>
+        {/* Invite Link + Push Toggle */}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onCopyInvite}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/25 bg-amber-400/10 px-3 text-xs font-semibold text-amber-100 hover:bg-amber-400/15"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            <span>{text.shareSpace}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePush}
+            disabled={pushBusy}
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 text-xs font-semibold transition disabled:opacity-50 ${
+              pushSubscribed
+                ? "border-emerald-400/35 bg-emerald-400/12 text-emerald-200"
+                : "border-white/12 bg-white/[0.05] text-white/85 hover:bg-white/[0.1]"
+            }`}
+          >
+            {pushSubscribed ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+            <span>{pushSubscribed ? text.pushEnabled : text.pushEnable}</span>
+          </button>
+        </div>
 
         {/* Device Role + Language */}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -246,7 +311,7 @@ export function SettingsModal({
                   key={r}
                   type="button"
                   onClick={() => onChangeRole(r)}
-                  className={`min-h-[38px] truncate rounded-xl px-2 text-xs font-semibold transition ${
+                  className={`min-h-[40px] truncate rounded-xl px-2 text-xs font-semibold transition ${
                     role === r
                       ? "bg-amber-400 text-zinc-950"
                       : "bg-white/[0.05] text-white/75 hover:bg-white/[0.1]"
@@ -269,7 +334,7 @@ export function SettingsModal({
                   key={l}
                   type="button"
                   onClick={() => onChangeLang(l)}
-                  className={`min-h-[38px] rounded-xl px-2 text-xs font-semibold transition ${
+                  className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition ${
                     lang === l
                       ? "bg-sky-400 text-zinc-950"
                       : "bg-white/[0.05] text-white/75 hover:bg-white/[0.1]"
@@ -282,7 +347,7 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Names + Editable Cities */}
+        {/* Names + Average Wake/Sleep Schedule + Cities */}
         <form onSubmit={handleSave} className="mt-4 space-y-3">
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -294,7 +359,7 @@ export function SettingsModal({
                 maxLength={24}
                 value={nameA}
                 onChange={(e) => setNameA(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white focus:border-amber-400/60 focus:outline-none"
               />
             </div>
             <div>
@@ -306,8 +371,67 @@ export function SettingsModal({
                 maxLength={24}
                 value={nameB}
                 onChange={(e) => setNameB(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white focus:border-amber-400/60 focus:outline-none"
               />
+            </div>
+          </div>
+
+          {/* Average Wake & Sleep Schedule for both partners */}
+          <div className="space-y-2.5 rounded-2xl border border-white/10 bg-black/25 p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/85">
+              <Clock className="h-3.5 w-3.5 text-amber-300" />
+              <span>{text.scheduleTitle}</span>
+            </div>
+            <p className="text-[11px] text-white/50">{text.scheduleHint}</p>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="rounded-xl bg-white/[0.03] p-2.5">
+                <p className="mb-1.5 text-[11px] font-semibold text-amber-200">{nameA || "A"}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-[10px] text-white/55">
+                    {text.wakeTimeLabel}
+                    <input
+                      type="time"
+                      value={wakeA}
+                      onChange={(e) => setWakeA(e.target.value)}
+                      className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-white/10 bg-black/40 px-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block text-[10px] text-white/55">
+                    {text.sleepTimeLabel}
+                    <input
+                      type="time"
+                      value={sleepA}
+                      onChange={(e) => setSleepA(e.target.value)}
+                      className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-white/10 bg-black/40 px-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white/[0.03] p-2.5">
+                <p className="mb-1.5 text-[11px] font-semibold text-sky-200">{nameB || "B"}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-[10px] text-white/55">
+                    {text.wakeTimeLabel}
+                    <input
+                      type="time"
+                      value={wakeB}
+                      onChange={(e) => setWakeB(e.target.value)}
+                      className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-white/10 bg-black/40 px-2 text-sm text-white focus:border-sky-400/60 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block text-[10px] text-white/55">
+                    {text.sleepTimeLabel}
+                    <input
+                      type="time"
+                      value={sleepB}
+                      onChange={(e) => setSleepB(e.target.value)}
+                      className="tabular-nums mt-1 min-h-[40px] w-full rounded-lg border border-white/10 bg-black/40 px-2 text-sm text-white focus:border-sky-400/60 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -337,7 +461,7 @@ export function SettingsModal({
         <button
           type="button"
           onClick={onLeaveSpace}
-          className="mt-3 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-white/10 text-xs font-medium text-white/55 hover:bg-white/5 hover:text-white"
+          className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-white/10 text-xs font-medium text-white/55 hover:bg-white/5 hover:text-white"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span>{text.leaveSpace}</span>
