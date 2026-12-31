@@ -1,11 +1,13 @@
 "use client";
 
-import { Moon, Sun, Wind } from "lucide-react";
+import { Moon, Sun, Sunrise, Sunset, Wind } from "lucide-react";
 import {
   classifyWeatherCode,
   computeDistanceKm,
   computeOverlapStatus,
+  computeOverlapTimeline,
   formatDurationShort,
+  formatSolarClock,
   getCityTimeInfo,
   getSkyGradient,
   isAwakeAt,
@@ -322,7 +324,13 @@ function SkyHalf({
   isSelf: boolean;
   onTapSchedule?: () => void;
 }) {
-  const timeInfo = getCityTimeInfo(now, profile.city.tz, lang);
+  const timeInfo = getCityTimeInfo(
+    now,
+    profile.city.tz,
+    lang,
+    weather?.sunrise,
+    weather?.sunset
+  );
   const bg = getSkyGradient(timeInfo.phase, weather?.weatherCode);
   const shortCity = profile.city.name.split(",")[0];
   const subCity = profile.city.name.split(",").slice(1).join(",").trim();
@@ -339,6 +347,8 @@ function SkyHalf({
     weather && Number.isFinite(weather.windSpeed)
       ? `${Math.round(weather.windSpeed)} km/h`
       : null;
+  const sunriseText = formatSolarClock(weather?.sunrise);
+  const sunsetText = formatSolarClock(weather?.sunset);
 
   return (
     <div
@@ -355,7 +365,7 @@ function SkyHalf({
       {/* Subtle bottom scrim so bright daylight/sunset text stays effortlessly crisp */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/45 via-black/15 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/50 via-black/18 to-transparent"
       />
 
       {/* Top Row: Partner + City + Schedule Pill */}
@@ -390,7 +400,7 @@ function SkyHalf({
         </button>
       </div>
 
-      {/* Bottom Row: Large Live Clock + Prominent Live Temperature & Weather */}
+      {/* Bottom Row: Large Live Clock + Prominent Live Temperature, Wind & Solar Clocks */}
       <div className="relative z-10 mt-10 flex items-end justify-between gap-3">
         <div>
           <div className="flex items-baseline gap-1">
@@ -402,6 +412,18 @@ function SkyHalf({
             </span>
           </div>
           <p className="mt-1.5 text-xs font-medium text-white/80">{timeInfo.dayLabel}</p>
+          {sunriseText && sunsetText && (
+            <div className="tabular-nums mt-1.5 flex items-center gap-2.5 text-[10px] font-medium text-white/75">
+              <span className="inline-flex items-center gap-1">
+                <Sunrise className="h-3 w-3 text-amber-200" />
+                {sunriseText}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Sunset className="h-3 w-3 text-orange-300" />
+                {sunsetText}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col items-end text-right">
@@ -440,6 +462,15 @@ export function DualSkyCard({
 }) {
   const text = t(lang);
   const overlap = computeOverlapStatus(
+    now,
+    me.city.tz,
+    me.wakeTime,
+    me.sleepTime,
+    partner.city.tz,
+    partner.wakeTime,
+    partner.sleepTime
+  );
+  const timeline = computeOverlapTimeline(
     now,
     me.city.tz,
     me.wakeTime,
@@ -504,26 +535,89 @@ export function DualSkyCard({
         />
       </div>
 
-      {/* Horizon Bridge Strip based on both partners' custom wake/sleep times */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a] px-5 py-3.5 text-xs">
-        <div className="flex items-center gap-2">
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              overlap.inOverlap
-                ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
-                : "bg-sky-400/70"
-            }`}
-          />
-          <span className="tabular-nums font-medium leading-snug text-white/90">
-            {statusSentence}
-          </span>
+      {/* Horizon Bridge Strip + 24-Hour Shared-Awake Timeline Bar */}
+      <div className="space-y-3 bg-[#0d111a] px-5 py-3.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                overlap.inOverlap
+                  ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
+                  : "bg-sky-400/70"
+              }`}
+            />
+            <span className="tabular-nums font-medium leading-snug text-white/90">
+              {statusSentence}
+            </span>
+          </div>
+
+          <div className="tabular-nums flex items-center gap-2 text-[11px] text-white/60">
+            <span className="rounded-full bg-white/8 px-2.5 py-0.5 font-medium text-amber-200/90">
+              {diffBadge}
+            </span>
+            <span>{distanceKm.toLocaleString()} km</span>
+          </div>
         </div>
 
-        <div className="tabular-nums flex items-center gap-2 text-[11px] text-white/60">
-          <span className="rounded-full bg-white/8 px-2.5 py-0.5 font-medium text-amber-200/90">
-            {diffBadge}
-          </span>
-          <span>{distanceKm.toLocaleString()} km</span>
+        {/* 24h Shared-Awake Overlap Bar (viewer's local clock) */}
+        <div className="border-t border-white/8 pt-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px]">
+            <span className="font-medium text-white/65">
+              {lang === "ko" ? "24시간 겹침 타임라인 (내 시계)" : "24h overlap timeline (your clock)"}
+            </span>
+            {timeline.overlapRangesText && (
+              <span className="tabular-nums font-semibold text-amber-200">
+                {lang === "ko" ? "함께 깨어있는 구간" : "Golden window"} ·{" "}
+                {timeline.overlapRangesText}
+              </span>
+            )}
+          </div>
+
+          <div className="relative flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.05]">
+            {timeline.slots.map((slot, idx) => (
+              <span
+                key={idx}
+                className={`h-full flex-1 ${
+                  slot.bothAwake
+                    ? "bg-amber-400/90"
+                    : slot.myAwake
+                      ? "bg-white/22"
+                      : slot.partnerAwake
+                        ? "bg-sky-400/35"
+                        : "bg-transparent"
+                }`}
+              />
+            ))}
+            {/* Current local time marker */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 w-1 -translate-x-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+              style={{ left: `${timeline.nowPercent}%` }}
+            />
+          </div>
+
+          <div className="tabular-nums mt-1.5 flex items-center justify-between text-[10px] text-white/40">
+            <span>00:00</span>
+            <span>06:00</span>
+            <span>12:00</span>
+            <span>18:00</span>
+            <span>24:00</span>
+          </div>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[10px] text-white/55">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              {lang === "ko" ? "둘 다 깨어있음" : "Both awake"}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-white/35" />
+              {me.name}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-sky-400/60" />
+              {partner.name}
+            </span>
+          </div>
         </div>
       </div>
     </section>

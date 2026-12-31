@@ -95,7 +95,46 @@ export function getCityOffsetMinutes(date: Date, timeZone: string): number {
   return Math.round((asUtc - date.getTime()) / 60000);
 }
 
-export function getSkyPhase(hourFloat: number): SkyPhase {
+export function parseSolarHour(isoStr?: string): number | null {
+  if (!isoStr) return null;
+  const m = /T(\d{2}):(\d{2})/.exec(isoStr);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h + min / 60;
+}
+
+export function formatSolarClock(isoStr?: string): string {
+  if (!isoStr) return "";
+  const m = /T(\d{2}:\d{2})/.exec(isoStr);
+  return m ? m[1] : "";
+}
+
+export function getSkyPhase(
+  hourFloat: number,
+  sunriseIso?: string,
+  sunsetIso?: string
+): SkyPhase {
+  const sunrise = parseSolarHour(sunriseIso);
+  const sunset = parseSolarHour(sunsetIso);
+
+  if (sunrise !== null && sunset !== null && sunset > sunrise + 1.5) {
+    const dawnStart = Math.max(0, sunrise - 0.85);
+    const dawnEnd = sunrise + 0.65;
+    const goldenStart = Math.max(dawnEnd, sunset - 1.15);
+    const morningEnd = Math.min(goldenStart, sunrise + 3.4);
+    const goldenEnd = Math.min(24, sunset + 0.35);
+    const duskEnd = Math.min(24, sunset + 1.25);
+
+    if (hourFloat >= dawnStart && hourFloat < dawnEnd) return "dawn";
+    if (hourFloat >= dawnEnd && hourFloat < morningEnd) return "morning";
+    if (hourFloat >= morningEnd && hourFloat < goldenStart) return "day";
+    if (hourFloat >= goldenStart && hourFloat < goldenEnd) return "golden";
+    if (hourFloat >= goldenEnd && hourFloat < duskEnd) return "dusk";
+    return "night";
+  }
+
   if (hourFloat >= 5.2 && hourFloat < 7.2) return "dawn";
   if (hourFloat >= 7.2 && hourFloat < 11.5) return "morning";
   if (hourFloat >= 11.5 && hourFloat < 16.8) return "day";
@@ -104,7 +143,13 @@ export function getSkyPhase(hourFloat: number): SkyPhase {
   return "night";
 }
 
-export function getCityTimeInfo(date: Date, timeZone: string, lang: AppLang): CityTimeInfo {
+export function getCityTimeInfo(
+  date: Date,
+  timeZone: string,
+  lang: AppLang,
+  sunriseIso?: string,
+  sunsetIso?: string
+): CityTimeInfo {
   const p = getTzParts(date, timeZone);
   const pad = (n: number) => String(n).padStart(2, "0");
   const hourFloat = p.hour + p.minute / 60;
@@ -127,7 +172,7 @@ export function getCityTimeInfo(date: Date, timeZone: string, lang: AppLang): Ci
     dateKey,
     dayLabel,
     hourFloat,
-    phase: getSkyPhase(hourFloat),
+    phase: getSkyPhase(hourFloat, sunriseIso, sunsetIso),
     offsetMinutes: getCityOffsetMinutes(date, timeZone),
   };
 }
@@ -246,4 +291,71 @@ export function computeDistanceKm(cityA: CityConfig, cityB: CityConfig): number 
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(cityA.lat)) * Math.cos(toRad(cityB.lat)) * Math.sin(dLon / 2) ** 2;
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+export interface OverlapTimelineSlot {
+  hour: number; // 0, 0.5, ..., 23.5 in viewer's local clock
+  myAwake: boolean;
+  partnerAwake: boolean;
+  bothAwake: boolean;
+}
+
+export interface OverlapTimelineData {
+  slots: OverlapTimelineSlot[];
+  nowPercent: number;
+  overlapRangesText: string;
+}
+
+function formatSlotHour(slotIndex: number): string {
+  const totalMin = (slotIndex % 48) * 30;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+export function computeOverlapTimeline(
+  now: Date,
+  myTz: string,
+  myWake: string,
+  mySleep: string,
+  partnerTz: string,
+  partnerWake: string,
+  partnerSleep: string
+): OverlapTimelineData {
+  const myInfo = getCityTimeInfo(now, myTz, "en");
+  const partnerInfo = getCityTimeInfo(now, partnerTz, "en");
+  const offsetDiffHours = (myInfo.offsetMinutes - partnerInfo.offsetMinutes) / 60;
+
+  const slots: OverlapTimelineSlot[] = [];
+  for (let i = 0; i < 48; i += 1) {
+    const myHour = i * 0.5;
+    const partnerHour = (((myHour - offsetDiffHours) % 24) + 24) % 24;
+    const myAwake = isAwakeAt(myHour, myWake, mySleep);
+    const partnerAwake = isAwakeAt(partnerHour, partnerWake, partnerSleep);
+    slots.push({
+      hour: myHour,
+      myAwake,
+      partnerAwake,
+      bothAwake: myAwake && partnerAwake,
+    });
+  }
+
+  // Merge contiguous bothAwake slots into human-readable ranges (in viewer's local clock)
+  const ranges: string[] = [];
+  let start: number | null = null;
+  for (let i = 0; i <= 48; i += 1) {
+    const active = i < 48 ? slots[i].bothAwake : false;
+    if (active && start === null) {
+      start = i;
+    } else if (!active && start !== null) {
+      ranges.push(`${formatSlotHour(start)}–${formatSlotHour(i)}`);
+      start = null;
+    }
+  }
+
+  return {
+    slots,
+    nowPercent: Math.max(0, Math.min(100, (myInfo.hourFloat / 24) * 100)),
+    overlapRangesText: ranges.join(" · "),
+  };
 }

@@ -2,11 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Calendar,
   Camera,
   CheckCircle2,
   Dices,
+  Heart,
   ImagePlus,
+  List,
   Lock,
+  MessageCircle,
   Pause,
   Play,
   RefreshCw,
@@ -24,6 +28,9 @@ import { compressImageToDataUrl } from "@/lib/mediaUtils";
 import { formatWeatherSummary, getCityTimeInfo } from "@/lib/skyUtils";
 import type {
   AppLang,
+  ArchiveCommentEntry,
+  ArchiveLikeEntry,
+  ArchiveTargetType,
   DailyQuestionEntry,
   MissionEntry,
   MoodId,
@@ -31,7 +38,9 @@ import type {
   VoiceDropEntry,
   WeatherSnapshot,
 } from "@/types/weehours";
+import { MoodCalendar } from "./MoodCalendar";
 import { ALL_MOODS, MoodSticker } from "./MoodStickers";
+import { ReactionBar } from "./ReactionBar";
 
 export type ArchiveSubTab = "missions" | "questions" | "voices";
 const ARCHIVE_TAB_ORDER: Record<ArchiveSubTab, number> = {
@@ -49,6 +58,8 @@ export function TodayTab({
   voiceDrops,
   todayQuestion,
   pastQuestions,
+  archiveLikes,
+  archiveComments,
   initialArchiveSubTab = "missions",
   now,
   lang,
@@ -59,6 +70,9 @@ export function TodayTab({
   onSetQuestionMood,
   onAnswerQuestion,
   onRefreshQuestion,
+  onToggleArchiveLike,
+  onAddArchiveComment,
+  onDeleteArchiveComment,
 }: {
   me: PartnerProfile;
   partner: PartnerProfile;
@@ -68,6 +82,8 @@ export function TodayTab({
   voiceDrops: VoiceDropEntry[];
   todayQuestion: DailyQuestionEntry | null;
   pastQuestions: DailyQuestionEntry[];
+  archiveLikes: ArchiveLikeEntry[];
+  archiveComments: ArchiveCommentEntry[];
   initialArchiveSubTab?: ArchiveSubTab;
   now: Date;
   lang: AppLang;
@@ -92,6 +108,13 @@ export function TodayTab({
   onSetQuestionMood: (questionId: string, mood: MoodId) => Promise<void>;
   onAnswerQuestion: (questionId: string, answerText: string, mood?: MoodId | null) => Promise<void>;
   onRefreshQuestion: () => Promise<void>;
+  onToggleArchiveLike: (targetType: ArchiveTargetType, targetId: string) => Promise<void>;
+  onAddArchiveComment: (
+    targetType: ArchiveTargetType,
+    targetId: string,
+    body: string
+  ) => Promise<void>;
+  onDeleteArchiveComment: (commentId: string) => Promise<void>;
 }) {
   const text = t(lang);
   const myTime = getCityTimeInfo(now, me.city.tz, lang);
@@ -114,6 +137,10 @@ export function TodayTab({
 
   // Unified Archive sub-tab (Today's Missions | Q&A + Stickers | Voice Drops)
   const [archiveTab, setArchiveTab] = useState<ArchiveSubTab>(initialArchiveSubTab);
+  const [qaViewMode, setQaViewMode] = useState<"list" | "calendar">("calendar");
+  const [selectedCalDate, setSelectedCalDate] = useState<string | null>(
+    todayQuestion?.dateKey || pastQuestions[0]?.dateKey || null
+  );
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
@@ -436,6 +463,19 @@ export function TodayTab({
                     </p>
                   </div>
                 </div>
+                <ReactionBar
+                  targetType="question"
+                  targetId={todayQuestion.id}
+                  me={me}
+                  partner={partner}
+                  likes={archiveLikes}
+                  comments={archiveComments}
+                  lang={lang}
+                  variant="dark"
+                  onToggleLike={onToggleArchiveLike}
+                  onAddComment={onAddArchiveComment}
+                  onDeleteComment={onDeleteArchiveComment}
+                />
               </div>
             ) : todayQuestion.myAnswer ? (
               <div className="mt-3 space-y-2.5">
@@ -797,6 +837,12 @@ export function TodayTab({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {completedMissions.map((m) => {
                 const completer = m.targetRole === me.role ? me.name : partner.name;
+                const likeCount = archiveLikes.filter(
+                  (l) => l.targetType === "mission" && l.targetId === m.id
+                ).length;
+                const commentCount = archiveComments.filter(
+                  (c) => c.targetType === "mission" && c.targetId === m.id
+                ).length;
                 return (
                   <button
                     key={m.id}
@@ -823,9 +869,27 @@ export function TodayTab({
                     <p className="line-clamp-1 text-[10px] text-zinc-500">
                       {m.caption ? m.promptText : completer}
                     </p>
-                    <p className="tabular-nums mt-1 truncate text-[10px] font-medium text-zinc-500">
-                      {completer} · {m.stampATime || m.dateKey}
-                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <p className="tabular-nums truncate text-[10px] font-medium text-zinc-500">
+                        {completer} · {m.stampATime || m.dateKey}
+                      </p>
+                      {(likeCount > 0 || commentCount > 0) && (
+                        <span className="tabular-nums flex shrink-0 items-center gap-1.5 text-[10px] font-semibold text-zinc-600">
+                          {likeCount > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-rose-500">
+                              <Heart className="h-2.5 w-2.5 fill-current" />
+                              {likeCount}
+                            </span>
+                          )}
+                          {commentCount > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-zinc-500">
+                              <MessageCircle className="h-2.5 w-2.5" />
+                              {commentCount}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
                     {m.stampBTime && (
                       <p className="tabular-nums truncate text-[10px] text-zinc-500">
                         {m.stampBTime}
@@ -848,109 +912,184 @@ export function TodayTab({
                 {text.questionPastEmpty}
               </p>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {archivedQuestions.map((q) => (
-                <article
-                  key={q.id}
-                  className="surface-card rounded-3xl p-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="tabular-nums text-[11px] font-semibold text-white/60">
-                        {q.dateKey}
-                      </span>
-                      <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/65">
-                        {q.category}
-                      </span>
+          ) : (() => {
+            const activeCalDate =
+              selectedCalDate && archivedQuestions.some((q) => q.dateKey === selectedCalDate)
+                ? selectedCalDate
+                : archivedQuestions[0]?.dateKey || null;
+            const selectedQuestion = activeCalDate
+              ? archivedQuestions.find((q) => q.dateKey === activeCalDate) || null
+              : null;
+
+            const renderQuestionCard = (q: DailyQuestionEntry) => (
+              <article key={q.id} className="surface-card rounded-3xl p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums text-[11px] font-semibold text-white/60">
+                      {q.dateKey}
+                    </span>
+                    <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/65">
+                      {q.category}
+                    </span>
+                  </div>
+                  {q.unlocked ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                      <CheckCircle2 className="h-3 w-3" />
+                      <span>{lang === "ko" ? "공개됨" : "Unlocked"}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-0.5 text-[10px] font-medium text-white/60">
+                      <Lock className="h-3 w-3" />
+                      <span>{lang === "ko" ? "답변 대기" : "Waiting"}</span>
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-2 text-sm font-semibold leading-snug text-white">
+                  {lang === "ko" ? q.questionKo : q.questionEn}
+                </p>
+                {showBothLangs && (
+                  <p className="mt-1 text-xs text-white/55">
+                    {lang === "ko" ? q.questionEn : q.questionKo}
+                  </p>
+                )}
+
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {/* My archived sticker & answer */}
+                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-amber-200">{me.name}</span>
+                      {q.myMood && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
+                          <MoodSticker mood={q.myMood} size={22} />
+                          <span>{MOOD_LABELS[q.myMood][lang]}</span>
+                        </span>
+                      )}
                     </div>
-                    {q.unlocked ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>{lang === "ko" ? "공개됨" : "Unlocked"}</span>
-                      </span>
+                    {q.myAnswer ? (
+                      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
+                        {q.myAnswer}
+                      </p>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-0.5 text-[10px] font-medium text-white/60">
-                        <Lock className="h-3 w-3" />
-                        <span>{lang === "ko" ? "답변 대기" : "Waiting"}</span>
-                      </span>
+                      <p className="mt-2 text-[11px] text-white/45">
+                        {lang === "ko" ? "아직 답변을 남기지 않았어요" : "Not answered yet"}
+                      </p>
                     )}
                   </div>
 
-                  <p className="mt-2 text-sm font-semibold leading-snug text-white">
-                    {lang === "ko" ? q.questionKo : q.questionEn}
-                  </p>
-                  {showBothLangs && (
-                    <p className="mt-1 text-xs text-white/55">
-                      {lang === "ko" ? q.questionEn : q.questionKo}
-                    </p>
-                  )}
-
-                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-                    {/* My archived sticker & answer */}
-                    <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+                  {/* Partner archived sticker & answer (sealed until unlocked) */}
+                  {q.unlocked ? (
+                    <div className="rounded-2xl border border-sky-400/20 bg-sky-400/[0.07] p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-amber-200">{me.name}</span>
-                        {q.myMood && (
+                        <span className="text-[11px] font-semibold text-sky-200">
+                          {partner.name}
+                        </span>
+                        {q.partnerMood && (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
-                            <MoodSticker mood={q.myMood} size={22} />
-                            <span>{MOOD_LABELS[q.myMood][lang]}</span>
+                            <MoodSticker mood={q.partnerMood} size={22} />
+                            <span>{MOOD_LABELS[q.partnerMood][lang]}</span>
                           </span>
                         )}
                       </div>
-                      {q.myAnswer ? (
-                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
-                          {q.myAnswer}
-                        </p>
-                      ) : (
-                        <p className="mt-2 text-[11px] text-white/45">
-                          {lang === "ko" ? "아직 답변을 남기지 않았어요" : "Not answered yet"}
-                        </p>
-                      )}
+                      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
+                        {q.partnerAnswer}
+                      </p>
                     </div>
-
-                    {/* Partner archived sticker & answer (sealed until unlocked) */}
-                    {q.unlocked ? (
-                      <div className="rounded-2xl border border-sky-400/20 bg-sky-400/[0.07] p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-sky-200">
-                            {partner.name}
-                          </span>
-                          {q.partnerMood && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
-                              <MoodSticker mood={q.partnerMood} size={22} />
-                              <span>{MOOD_LABELS[q.partnerMood][lang]}</span>
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-white/90">
-                          {q.partnerAnswer}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/12 bg-black/20 p-3">
-                        <span className="text-[11px] font-semibold text-sky-200/80">
-                          {partner.name}
+                  ) : (
+                    <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/12 bg-black/20 p-3">
+                      <span className="text-[11px] font-semibold text-sky-200/80">
+                        {partner.name}
+                      </span>
+                      <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/55">
+                        <Lock className="h-3 w-3 shrink-0 text-amber-300/80" />
+                        <span>
+                          {q.partnerAnswered
+                            ? lang === "ko"
+                              ? "답변 완료 · 나도 답하면 공개돼요"
+                              : "Answered · reply to reveal"
+                            : lang === "ko"
+                              ? "상대방 답변을 기다리는 중"
+                              : "Waiting for partner's reply"}
                         </span>
-                        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/55">
-                          <Lock className="h-3 w-3 shrink-0 text-amber-300/80" />
-                          <span>
-                            {q.partnerAnswered
-                              ? lang === "ko"
-                                ? "답변 완료 · 나도 답하면 공개돼요"
-                                : "Answered · reply to reveal"
-                              : lang === "ko"
-                                ? "상대방 답변을 기다리는 중"
-                                : "Waiting for partner's reply"}
-                          </span>
-                        </p>
-                      </div>
-                    )}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {q.unlocked && (
+                  <ReactionBar
+                    targetType="question"
+                    targetId={q.id}
+                    me={me}
+                    partner={partner}
+                    likes={archiveLikes}
+                    comments={archiveComments}
+                    lang={lang}
+                    variant="dark"
+                    onToggleLike={onToggleArchiveLike}
+                    onAddComment={onAddArchiveComment}
+                    onDeleteComment={onDeleteArchiveComment}
+                  />
+                )}
+              </article>
+            );
+
+            return (
+              <div className="space-y-3">
+                {/* Calendar / List switcher */}
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQaViewMode("calendar");
+                      triggerHaptic(8);
+                    }}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                      qaViewMode === "calendar"
+                        ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200"
+                        : "border-white/10 bg-white/[0.04] text-white/60 hover:text-white"
+                    }`}
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                    <span>{lang === "ko" ? "스티커 달력" : "Calendar"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQaViewMode("list");
+                      triggerHaptic(8);
+                    }}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                      qaViewMode === "list"
+                        ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200"
+                        : "border-white/10 bg-white/[0.04] text-white/60 hover:text-white"
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                    <span>{lang === "ko" ? "전체 목록" : "List"}</span>
+                  </button>
+                </div>
+
+                {qaViewMode === "calendar" ? (
+                  <div className="space-y-3">
+                    <MoodCalendar
+                      questions={archivedQuestions}
+                      todayDateKey={todayQuestion?.dateKey || myTime.dateKey}
+                      selectedDateKey={activeCalDate}
+                      lang={lang}
+                      onSelectDate={(dateKey) => {
+                        setSelectedCalDate(dateKey);
+                        triggerHaptic(8);
+                      }}
+                    />
+                    {selectedQuestion && renderQuestionCard(selectedQuestion)}
                   </div>
-                </article>
-              ))}
-            </div>
-          )
+                ) : (
+                  <div className="space-y-3">{archivedQuestions.map(renderQuestionCard)}</div>
+                )}
+              </div>
+            );
+          })()
         ) : voiceDrops.length === 0 ? (
           <div className="surface-card flex flex-col items-center justify-center rounded-3xl px-6 py-10 text-center">
             <svg width="72" height="44" viewBox="0 0 72 44" fill="none" aria-hidden="true">
@@ -1043,14 +1182,14 @@ export function TodayTab({
         )}
       </section>
 
-      {/* Polaroid Lightbox Modal */}
+      {/* Polaroid Lightbox Modal with Heart & One-Line Comments */}
       {lightboxMission && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
           onClick={() => setLightboxMission(null)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-3xl bg-[#f7f5f0] p-3.5 pb-5 text-zinc-900 shadow-2xl transition-transform"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-[#f7f5f0] p-3.5 pb-5 text-zinc-900 shadow-2xl transition-transform"
             style={{
               transform: `translate3d(0, ${lightboxDragY}px, 0)`,
               opacity: Math.max(0.4, 1 - lightboxDragY / 280),
@@ -1125,6 +1264,21 @@ export function TodayTab({
                 <p className="text-zinc-500">{lightboxMission.stampBWeather}</p>
               </div>
             </div>
+
+            <ReactionBar
+              targetType="mission"
+              targetId={lightboxMission.id}
+              me={me}
+              partner={partner}
+              likes={archiveLikes}
+              comments={archiveComments}
+              lang={lang}
+              variant="paper"
+              defaultOpenComments={true}
+              onToggleLike={onToggleArchiveLike}
+              onAddComment={onAddArchiveComment}
+              onDeleteComment={onDeleteArchiveComment}
+            />
           </div>
         </div>
       )}

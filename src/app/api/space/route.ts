@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  addArchiveComment,
   addBucketItem,
   addVoiceDrop,
   answerDailyQuestion,
   assignMorningMission,
   completeMorningMission,
   createSpace,
+  deleteArchiveComment,
   deleteBucketItem,
   deleteMission,
   deleteVoiceDrop,
@@ -14,11 +16,19 @@ import {
   refreshTodayQuestion,
   sendDailySignal,
   setDailyQuestionMood,
+  toggleArchiveLike,
   toggleBucketItem,
   updateSpaceProfiles,
   verifySpaceAccess,
 } from "@/lib/spaceStore";
-import type { BucketCategory, CityConfig, MoodId, PartnerRole, SignalTag } from "@/types/weehours";
+import type {
+  ArchiveTargetType,
+  BucketCategory,
+  CityConfig,
+  MoodId,
+  PartnerRole,
+  SignalTag,
+} from "@/types/weehours";
 
 function parseRole(raw: unknown): PartnerRole {
   return raw === "b" ? "b" : "a";
@@ -200,6 +210,31 @@ export async function POST(request: NextRequest) {
 
       case "delete_bucket":
         await deleteBucketItem(code, String(body.id || ""));
+        break;
+
+      case "toggle_archive_like": {
+        const targetType: ArchiveTargetType =
+          body.targetType === "mission" ? "mission" : "question";
+        await toggleArchiveLike(code, role, targetType, String(body.targetId || ""));
+        break;
+      }
+
+      case "add_archive_comment": {
+        const targetType: ArchiveTargetType =
+          body.targetType === "mission" ? "mission" : "question";
+        const res = await addArchiveComment(
+          code,
+          role,
+          targetType,
+          String(body.targetId || ""),
+          String(body.body || "")
+        );
+        meta = res;
+        break;
+      }
+
+      case "delete_archive_comment":
+        await deleteArchiveComment(code, role, String(body.commentId || ""));
         break;
 
       default:

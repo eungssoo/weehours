@@ -105,6 +105,23 @@ export interface BucketItemEntry {
   createdAt: number;
 }
 
+export type ArchiveTargetType = "question" | "mission";
+
+export interface ArchiveLikeEntry {
+  targetType: ArchiveTargetType;
+  targetId: string;
+  role: PartnerRole;
+}
+
+export interface ArchiveCommentEntry {
+  id: string;
+  targetType: ArchiveTargetType;
+  targetId: string;
+  authorRole: PartnerRole;
+  body: string;
+  createdAt: number;
+}
+
 export interface SpaceSnapshot {
   code: string;
   hasPin: boolean;
@@ -116,6 +133,8 @@ export interface SpaceSnapshot {
   todayQuestion: DailyQuestionEntry | null;
   pastQuestions: DailyQuestionEntry[];
   bucketItems: BucketItemEntry[];
+  archiveLikes: ArchiveLikeEntry[];
+  archiveComments: ArchiveCommentEntry[];
   updatedAt: number;
 }
 

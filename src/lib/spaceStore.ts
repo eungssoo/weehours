@@ -3,6 +3,9 @@ import { SIGNAL_LABELS } from "@/lib/i18n";
 import { getCityTimeInfo, sanitizeClock } from "@/lib/skyUtils";
 import { sendPushToPartner } from "@/lib/webPushServer";
 import type {
+  ArchiveCommentEntry,
+  ArchiveLikeEntry,
+  ArchiveTargetType,
   BucketCategory,
   BucketItemEntry,
   CityConfig,
@@ -116,6 +119,24 @@ interface RawBucketRow {
   created_at: number;
 }
 
+interface RawArchiveLikeRow {
+  space_code: string;
+  target_type: ArchiveTargetType;
+  target_id: string;
+  role: PartnerRole;
+  created_at: number;
+}
+
+interface RawArchiveCommentRow {
+  id: string;
+  space_code: string;
+  target_type: ArchiveTargetType;
+  target_id: string;
+  author_role: PartnerRole;
+  body: string;
+  created_at: number;
+}
+
 interface LocalDbFile {
   spaces: Record<string, RawSpaceRow>;
   signals: RawSignalRow[];
@@ -123,6 +144,8 @@ interface LocalDbFile {
   missions: RawMissionRow[];
   questions: RawQuestionRow[];
   bucketItems: RawBucketRow[];
+  archiveLikes?: RawArchiveLikeRow[];
+  archiveComments?: RawArchiveCommentRow[];
 }
 
 const VALID_MOODS = new Set<MoodId>([
@@ -150,6 +173,8 @@ let memoryDb: LocalDbFile = {
   missions: [],
   questions: [],
   bucketItems: [],
+  archiveLikes: [],
+  archiveComments: [],
 };
 
 let schemaInitialized = false;
@@ -621,9 +646,11 @@ export async function getSpaceSnapshot(
   let missions: RawMissionRow[] = [];
   let questions: RawQuestionRow[] = [];
   let bucketItems: RawBucketRow[] = [];
+  let archiveLikes: RawArchiveLikeRow[] = [];
+  let archiveComments: RawArchiveCommentRow[] = [];
 
   if (d1) {
-    const [sigRes, voiceRes, missionRes, qRes, bktRes] = await Promise.all([
+    const [sigRes, voiceRes, missionRes, qRes, bktRes, likesRes, commentsRes] = await Promise.all([
       d1
         .prepare("SELECT * FROM signals WHERE space_code = ? ORDER BY created_at DESC LIMIT 30")
         .bind(space.code)
@@ -644,12 +671,24 @@ export async function getSpaceSnapshot(
         .prepare("SELECT * FROM bucket_items WHERE space_code = ? ORDER BY done ASC, created_at DESC LIMIT 150")
         .bind(space.code)
         .all<RawBucketRow>(),
+      d1
+        .prepare("SELECT * FROM archive_likes WHERE space_code = ? LIMIT 400")
+        .bind(space.code)
+        .all<RawArchiveLikeRow>()
+        .catch(() => ({ results: [] as RawArchiveLikeRow[] })),
+      d1
+        .prepare("SELECT * FROM archive_comments WHERE space_code = ? ORDER BY created_at ASC LIMIT 250")
+        .bind(space.code)
+        .all<RawArchiveCommentRow>()
+        .catch(() => ({ results: [] as RawArchiveCommentRow[] })),
     ]);
     signals = sigRes.results || [];
     voiceDrops = voiceRes.results || [];
     missions = missionRes.results || [];
     questions = qRes.results || [];
     bucketItems = bktRes.results || [];
+    archiveLikes = likesRes.results || [];
+    archiveComments = commentsRes.results || [];
   } else {
     const local = await readLocalDb();
     signals = local.signals
@@ -672,6 +711,11 @@ export async function getSpaceSnapshot(
       .filter((b) => b.space_code === space.code)
       .sort((a, b) => a.done - b.done || b.created_at - a.created_at)
       .slice(0, 150);
+    archiveLikes = (local.archiveLikes || []).filter((l) => l.space_code === space.code).slice(0, 400);
+    archiveComments = (local.archiveComments || [])
+      .filter((c) => c.space_code === space.code)
+      .sort((a, b) => a.created_at - b.created_at)
+      .slice(0, 250);
   }
 
   const todayKey = todayUtcDateKey();
@@ -768,6 +812,23 @@ export async function getSpaceSnapshot(
         done: Boolean(b.done),
         doneAt: b.done_at,
         createdAt: b.created_at,
+      })
+    ),
+    archiveLikes: archiveLikes.map(
+      (l): ArchiveLikeEntry => ({
+        targetType: l.target_type === "mission" ? "mission" : "question",
+        targetId: l.target_id,
+        role: l.role === "b" ? "b" : "a",
+      })
+    ),
+    archiveComments: archiveComments.map(
+      (c): ArchiveCommentEntry => ({
+        id: c.id,
+        targetType: c.target_type === "mission" ? "mission" : "question",
+        targetId: c.target_id,
+        authorRole: c.author_role === "b" ? "b" : "a",
+        body: c.body,
+        createdAt: c.created_at,
       })
     ),
     updatedAt: space.updated_at,
@@ -1468,6 +1529,155 @@ export async function deleteBucketItem(code: string, id: string): Promise<void> 
   }
   const local = await readLocalDb();
   local.bucketItems = local.bucketItems.filter((b) => !(b.id === id && b.space_code === code));
+  if (local.spaces[code]) local.spaces[code].updated_at = now;
+  await writeLocalDb(local);
+}
+
+export async function toggleArchiveLike(
+  code: string,
+  role: PartnerRole,
+  targetType: ArchiveTargetType,
+  targetId: string
+): Promise<void> {
+  const cleanId = targetId.trim().slice(0, 80);
+  if (!cleanId) throw new Error("INVALID_TARGET");
+  const safeType: ArchiveTargetType = targetType === "mission" ? "mission" : "question";
+  const now = Date.now();
+
+  const d1 = getD1();
+  if (d1) {
+    const existing = await d1
+      .prepare(
+        "SELECT created_at FROM archive_likes WHERE space_code = ? AND target_type = ? AND target_id = ? AND role = ?"
+      )
+      .bind(code, safeType, cleanId, role)
+      .first<{ created_at: number }>();
+
+    if (existing) {
+      await d1
+        .prepare(
+          "DELETE FROM archive_likes WHERE space_code = ? AND target_type = ? AND target_id = ? AND role = ?"
+        )
+        .bind(code, safeType, cleanId, role)
+        .run();
+    } else {
+      await d1
+        .prepare(
+          "INSERT INTO archive_likes (space_code, target_type, target_id, role, created_at) VALUES (?, ?, ?, ?, ?)"
+        )
+        .bind(code, safeType, cleanId, role, now)
+        .run();
+    }
+    await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
+    return;
+  }
+
+  const local = await readLocalDb();
+  if (!local.archiveLikes) local.archiveLikes = [];
+  const idx = local.archiveLikes.findIndex(
+    (l) =>
+      l.space_code === code &&
+      l.target_type === safeType &&
+      l.target_id === cleanId &&
+      l.role === role
+  );
+  if (idx >= 0) {
+    local.archiveLikes.splice(idx, 1);
+  } else {
+    local.archiveLikes.push({
+      space_code: code,
+      target_type: safeType,
+      target_id: cleanId,
+      role,
+      created_at: now,
+    });
+  }
+  if (local.spaces[code]) local.spaces[code].updated_at = now;
+  await writeLocalDb(local);
+}
+
+export async function addArchiveComment(
+  code: string,
+  role: PartnerRole,
+  targetType: ArchiveTargetType,
+  targetId: string,
+  body: string
+): Promise<{ id: string; pushSent: number }> {
+  const cleanId = targetId.trim().slice(0, 80);
+  const cleanBody = body.trim().slice(0, 140);
+  if (!cleanId) throw new Error("INVALID_TARGET");
+  if (!cleanBody) throw new Error("EMPTY_COMMENT");
+  const safeType: ArchiveTargetType = targetType === "mission" ? "mission" : "question";
+  const now = Date.now();
+  const id = makeId("cmt");
+
+  const space = await getRawSpace(code);
+  const senderName =
+    role === "a" ? space?.partner_a_name || "Partner" : space?.partner_b_name || "Partner";
+  const targetRole: PartnerRole = role === "a" ? "b" : "a";
+
+  const d1 = getD1();
+  if (d1) {
+    await d1
+      .prepare(
+        `INSERT INTO archive_comments (id, space_code, target_type, target_id, author_role, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(id, code, safeType, cleanId, role, cleanBody, now)
+      .run();
+    await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
+  } else {
+    const local = await readLocalDb();
+    if (!local.archiveComments) local.archiveComments = [];
+    local.archiveComments.push({
+      id,
+      space_code: code,
+      target_type: safeType,
+      target_id: cleanId,
+      author_role: role,
+      body: cleanBody,
+      created_at: now,
+    });
+    if (local.spaces[code]) local.spaces[code].updated_at = now;
+    await writeLocalDb(local);
+  }
+
+  const pushSent = await sendPushToPartner(code, targetRole, (partnerLang) => ({
+    title: `WeeHours · ${senderName}`,
+    body:
+      partnerLang === "ko"
+        ? `${safeType === "mission" ? "미션" : "1질문"} 코멘트: ${cleanBody}`
+        : `Comment on ${safeType === "mission" ? "mission" : "Q&A"}: ${cleanBody}`,
+    url: `/?space=${encodeURIComponent(code)}&tab=today`,
+    tag: `weehours-cmt-${cleanId}`,
+  }));
+
+  return { id, pushSent };
+}
+
+export async function deleteArchiveComment(
+  code: string,
+  role: PartnerRole,
+  commentId: string
+): Promise<void> {
+  const cleanId = commentId.trim().slice(0, 80);
+  if (!cleanId) return;
+  const now = Date.now();
+  const d1 = getD1();
+  if (d1) {
+    await d1
+      .prepare("DELETE FROM archive_comments WHERE id = ? AND space_code = ? AND author_role = ?")
+      .bind(cleanId, code, role)
+      .run();
+    await d1.prepare("UPDATE spaces SET updated_at = ? WHERE code = ?").bind(now, code).run();
+    return;
+  }
+  const local = await readLocalDb();
+  if (local.archiveComments) {
+    local.archiveComments = local.archiveComments.filter(
+      (c) => !(c.id === cleanId && c.space_code === code && c.author_role === role)
+    );
+  }
   if (local.spaces[code]) local.spaces[code].updated_at = now;
   await writeLocalDb(local);
 }

@@ -30,6 +30,7 @@ import {
 import type {
   AppLang,
   AppTab,
+  ArchiveTargetType,
   BucketCategory,
   BucketItemEntry,
   CityConfig,
@@ -883,6 +884,68 @@ export default function WeeHoursPage() {
     }
   };
 
+  const handleToggleArchiveLike = async (targetType: ArchiveTargetType, targetId: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const currentLikes = snapshot.archiveLikes || [];
+    const exists = currentLikes.some(
+      (l) => l.targetType === targetType && l.targetId === targetId && l.role === role
+    );
+    const nextLikes = exists
+      ? currentLikes.filter(
+          (l) => !(l.targetType === targetType && l.targetId === targetId && l.role === role)
+        )
+      : [...currentLikes, { targetType, targetId, role }];
+    commitSnapshot({ ...snapshot, archiveLikes: nextLikes });
+    try {
+      await postAction("toggle_archive_like", { targetType, targetId });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleAddArchiveComment = async (
+    targetType: ArchiveTargetType,
+    targetId: string,
+    body: string
+  ) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const currentComments = snapshot.archiveComments || [];
+    const optimistic = {
+      id: `cmt_opt_${Date.now()}`,
+      targetType,
+      targetId,
+      authorRole: role,
+      body: body.trim().slice(0, 140),
+      createdAt: Date.now(),
+    };
+    commitSnapshot({ ...snapshot, archiveComments: [...currentComments, optimistic] });
+    try {
+      await postAction("add_archive_comment", { targetType, targetId, body });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
+  const handleDeleteArchiveComment = async (commentId: string) => {
+    if (!snapshot) return;
+    const prev = snapshot;
+    const currentComments = snapshot.archiveComments || [];
+    commitSnapshot({
+      ...snapshot,
+      archiveComments: currentComments.filter((c) => c.id !== commentId),
+    });
+    try {
+      await postAction("delete_archive_comment", { commentId });
+    } catch {
+      commitSnapshot(prev);
+      showToast(t(lang).actionErrorToast);
+    }
+  };
+
   const handleTriggerNativeInstall = useCallback(async () => {
     if (!deferredInstallPrompt) return;
     try {
@@ -1081,6 +1144,8 @@ export default function WeeHoursPage() {
               voiceDrops={snapshot.voiceDrops}
               todayQuestion={snapshot.todayQuestion}
               pastQuestions={snapshot.pastQuestions}
+              archiveLikes={snapshot.archiveLikes || []}
+              archiveComments={snapshot.archiveComments || []}
               initialArchiveSubTab={archiveSubTab}
               now={now}
               lang={lang}
@@ -1094,6 +1159,9 @@ export default function WeeHoursPage() {
               onSetQuestionMood={handleSetQuestionMood}
               onAnswerQuestion={handleAnswerQuestion}
               onRefreshQuestion={handleRefreshQuestion}
+              onToggleArchiveLike={handleToggleArchiveLike}
+              onAddArchiveComment={handleAddArchiveComment}
+              onDeleteArchiveComment={handleDeleteArchiveComment}
             />
           )}
 
